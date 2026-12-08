@@ -264,6 +264,7 @@
   type ReorderList = { kind: 'players' } | { kind: 'teams' } | { kind: 'members'; team: number };
   const PLAYER_LIST: ReorderList = { kind: 'players' };
   const TEAM_LIST: ReorderList = { kind: 'teams' };
+  const membersOf = (team: number): ReorderList => ({ kind: 'members', team });
 
   function rowsOf(list: ReorderList): string[] {
     if (list.kind === 'players') return players;
@@ -381,6 +382,28 @@
   {/if}
 {/snippet}
 
+<!-- Arrows mode: the up/down pair (two grid cells in the row or bar that renders it) -->
+{#snippet arrows(list: ReorderList, index: number)}
+  <button
+    type="button"
+    class="icon-button"
+    onclick={() => moveRow(list, index, index - 1)}
+    disabled={index === 0}
+    aria-label={`Move ${rowLabel(list, index)} up`}
+  >
+    <Icon name="chevron-up" />
+  </button>
+  <button
+    type="button"
+    class="icon-button"
+    onclick={() => moveRow(list, index, index + 1)}
+    disabled={index === rowsOf(list).length - 1}
+    aria-label={`Move ${rowLabel(list, index)} down`}
+  >
+    <Icon name="chevron-down" />
+  </button>
+{/snippet}
+
 {#snippet savedBar()}
   {#if savedNames.list.length > 0}
     <div class="saved" class:sticky={savedSticky} bind:offsetHeight={savedHeight}>
@@ -391,7 +414,7 @@
         </button>
       </div>
       {#if mode === 'teams' && !managingNames}
-        <!-- Which team the chips add to. Picked with the header strip on each team card. -->
+        <!-- Which team the chips add to. Picked by tapping a team card. -->
         <p class="target">
           <span>Adding to:</span>
           <strong class="truncate">{activeTeamLabel}</strong>
@@ -517,7 +540,6 @@
 
           <div class="list">
             {#each players as player, index (index)}
-              {@const label = player.trim() || `player ${index + 1}`}
               <div class="row player-row" class:drag={dragMode} data-drag-item>
                 {#if dragMode}
                   {@render grip(PLAYER_LIST, index)}
@@ -537,31 +559,14 @@
                   {@render star(player)}
                 </div>
                 {#if !dragMode}
-                  <button
-                    type="button"
-                    class="icon-button"
-                    onclick={() => movePlayer(index, index - 1)}
-                    disabled={index === 0}
-                    aria-label={`Move ${label} up`}
-                  >
-                    <Icon name="chevron-up" />
-                  </button>
-                  <button
-                    type="button"
-                    class="icon-button"
-                    onclick={() => movePlayer(index, index + 1)}
-                    disabled={index === players.length - 1}
-                    aria-label={`Move ${label} down`}
-                  >
-                    <Icon name="chevron-down" />
-                  </button>
+                  {@render arrows(PLAYER_LIST, index)}
                 {/if}
                 <button
                   type="button"
                   class="icon-button"
                   onclick={() => removePlayer(index)}
                   disabled={players.length <= MIN_PLAYERS && isBlank(player)}
-                  aria-label={`Remove ${label}`}
+                  aria-label={`Remove ${rowLabel(PLAYER_LIST, index)}`}
                 >
                   <Icon name="trash" />
                 </button>
@@ -579,7 +584,6 @@
 
           <div class="team-list">
             {#each teams as team, teamIndex (teamIndex)}
-              {@const teamLabel = team.name.trim() || `team ${teamIndex + 1}`}
               <!-- Tapping anywhere in a team that is not a control makes it the target for the
                    saved-name chips. Focusing one of its fields selects it too, which is the
                    keyboard path; the saved card names the target ("Adding to"). -->
@@ -599,24 +603,7 @@
                   {#if dragMode}
                     {@render grip(TEAM_LIST, teamIndex, 'grip-horizontal')}
                   {:else}
-                    <button
-                      type="button"
-                      class="icon-button"
-                      onclick={() => moveTeam(teamIndex, teamIndex - 1)}
-                      disabled={teamIndex === 0}
-                      aria-label={`Move ${teamLabel} up`}
-                    >
-                      <Icon name="chevron-up" />
-                    </button>
-                    <button
-                      type="button"
-                      class="icon-button"
-                      onclick={() => moveTeam(teamIndex, teamIndex + 1)}
-                      disabled={teamIndex === teams.length - 1}
-                      aria-label={`Move ${teamLabel} down`}
-                    >
-                      <Icon name="chevron-down" />
-                    </button>
+                    {@render arrows(TEAM_LIST, teamIndex)}
                   {/if}
                 </div>
 
@@ -637,7 +624,7 @@
                     class="icon-button"
                     onclick={() => removeTeam(teamIndex)}
                     disabled={teams.length <= MIN_TEAMS && isEmptyTeam(team)}
-                    aria-label={`Remove ${teamLabel}`}
+                    aria-label={`Remove ${rowLabel(TEAM_LIST, teamIndex)}`}
                   >
                     <Icon name="trash" />
                   </button>
@@ -645,10 +632,9 @@
 
                 <ol class="members">
                   {#each team.members as member, memberIndex (memberIndex)}
-                    {@const memberLabel = member.trim() || `member ${memberIndex + 1}`}
                     <li class="row member-row" class:drag={dragMode} data-drag-item>
                       {#if dragMode}
-                        {@render grip({ kind: 'members', team: teamIndex }, memberIndex)}
+                        {@render grip(membersOf(teamIndex), memberIndex)}
                       {/if}
                       <span class="number" aria-hidden="true">{memberIndex + 1}</span>
                       <div class="field">
@@ -665,31 +651,14 @@
                         {@render star(member)}
                       </div>
                       {#if !dragMode}
-                        <button
-                          type="button"
-                          class="icon-button"
-                          onclick={() => moveMember(teamIndex, memberIndex, memberIndex - 1)}
-                          disabled={memberIndex === 0}
-                          aria-label={`Move ${memberLabel} up`}
-                        >
-                          <Icon name="chevron-up" />
-                        </button>
-                        <button
-                          type="button"
-                          class="icon-button"
-                          onclick={() => moveMember(teamIndex, memberIndex, memberIndex + 1)}
-                          disabled={memberIndex === team.members.length - 1}
-                          aria-label={`Move ${memberLabel} down`}
-                        >
-                          <Icon name="chevron-down" />
-                        </button>
+                        {@render arrows(membersOf(teamIndex), memberIndex)}
                       {/if}
                       <button
                         type="button"
                         class="icon-button"
                         onclick={() => removeMember(teamIndex, memberIndex)}
                         disabled={team.members.length <= 1 && isBlank(member)}
-                        aria-label={`Remove ${memberLabel}`}
+                        aria-label={`Remove ${rowLabel(membersOf(teamIndex), memberIndex)}`}
                       >
                         <Icon name="trash" />
                       </button>

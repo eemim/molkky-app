@@ -9,7 +9,6 @@ import {
 } from './molkky';
 
 const STORAGE_KEY = 'molkky-game-v2';
-const OLD_STORAGE_KEY = 'molkky-game-v1';
 
 let game: Game | null = null;
 
@@ -62,8 +61,6 @@ function isValidSaved(saved: unknown): saved is SavedGame {
 
 function load() {
   try {
-    localStorage.removeItem(OLD_STORAGE_KEY); // the old snapshot format is no longer read
-
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
 

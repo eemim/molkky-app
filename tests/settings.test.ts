@@ -2,9 +2,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Settings from '../src/lib/Settings.svelte';
 import {
-  OLD_STORAGE_KEY,
   STORAGE_KEY,
-  V2_STORAGE_KEY,
   isValidSettings,
   loadSettings,
   setKeepAwake,
@@ -103,64 +101,6 @@ describe('Settings store', () => {
       expect(() => loadSettings()).not.toThrow();
       expect(settings).toEqual(DEFAULTS);
       expect(theme()).toBeUndefined();
-    }
-  });
-
-  it('carries a v2 save over with the default reorder, saves v3 and removes v2', () => {
-    const v2 = { theme: 'dark', numberPad: true, keepAwake: false };
-    localStorage.setItem(V2_STORAGE_KEY, JSON.stringify(v2));
-    localStorage.setItem(OLD_STORAGE_KEY, JSON.stringify({ darkMode: false }));
-    loadSettings();
-    expect(settings).toEqual({ ...v2, reorder: 'drag' });
-    expect(stored()).toEqual({ ...v2, reorder: 'drag' });
-    expect(localStorage.getItem(V2_STORAGE_KEY)).toBeNull();
-    expect(localStorage.getItem(OLD_STORAGE_KEY)).toBeNull();
-  });
-
-  it('gives the defaults for a bad v2 value, without throwing', () => {
-    for (const raw of ['{not json', '{"theme":"dark"}', '{"theme":"dark","numberPad":1}']) {
-      localStorage.clear();
-      localStorage.setItem(V2_STORAGE_KEY, raw);
-      expect(() => loadSettings()).not.toThrow();
-      expect(settings).toEqual(DEFAULTS);
-      expect(localStorage.getItem(V2_STORAGE_KEY)).toBeNull();
-    }
-  });
-
-  it('turns v1 dark mode into the dark theme, saves v3 and removes v1', () => {
-    localStorage.setItem(OLD_STORAGE_KEY, JSON.stringify({ darkMode: true }));
-    loadSettings();
-    expect(settings).toEqual({ ...DEFAULTS, theme: 'dark' });
-    expect(theme()).toBe('dark');
-    expect(stored()).toEqual({ ...DEFAULTS, theme: 'dark' });
-    expect(localStorage.getItem(OLD_STORAGE_KEY)).toBeNull();
-  });
-
-  it('turns v1 light mode into the system theme', () => {
-    localStorage.setItem(OLD_STORAGE_KEY, JSON.stringify({ darkMode: false }));
-    loadSettings();
-    expect(settings).toEqual(DEFAULTS);
-  });
-
-  it('ignores the old saves once a v3 save exists', () => {
-    const saved = { theme: 'light', numberPad: true, keepAwake: true, reorder: 'arrows' };
-    localStorage.setItem(OLD_STORAGE_KEY, JSON.stringify({ darkMode: true }));
-    localStorage.setItem(
-      V2_STORAGE_KEY,
-      JSON.stringify({ theme: 'dark', numberPad: false, keepAwake: false }),
-    );
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
-    loadSettings();
-    expect(settings).toEqual(saved);
-  });
-
-  it('gives the defaults for a bad v1 value, without throwing', () => {
-    for (const raw of ['{not json', '{"darkMode":"yes"}', '{"darkMode":true,"x":1}']) {
-      localStorage.clear();
-      localStorage.setItem(OLD_STORAGE_KEY, raw);
-      expect(() => loadSettings()).not.toThrow();
-      expect(settings).toEqual(DEFAULTS);
-      expect(localStorage.getItem(OLD_STORAGE_KEY)).toBeNull();
     }
   });
 });

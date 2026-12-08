@@ -345,13 +345,6 @@ describe('Saved players', () => {
     expect(document.querySelector('.target')).toBeNull();
   });
 
-  it('does not select a team when its grip is pressed', () => {
-    render(Setup);
-    tap(button('Teams'));
-    tap(document.querySelector<HTMLButtonElement>('[aria-label="Reorder team 2"]')!);
-    expect(teamBoxes()[0].classList.contains('active')).toBe(true);
-  });
-
   it('selects a team box on a tap, not when a touch starts (it may be a scroll)', () => {
     render(Setup);
     tap(button('Teams'));
@@ -442,6 +435,10 @@ describe('Reordering in Setup', () => {
   const type = (input: HTMLInputElement, value: string) => {
     input.value = value;
     input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  const tap = (el: HTMLElement) => {
+    el.click();
     flushSync();
   };
   const grips = () => [...document.querySelectorAll<HTMLButtonElement>('[data-grip]')];
@@ -541,18 +538,40 @@ describe('Reordering in Setup', () => {
     expect(document.activeElement).toBe(grip('John'));
   });
 
-  it('does not open the move buttons when the press was a drag', () => {
+  // jsdom has no layout, so a drag cannot actually move a row here; these check the press
+  const pointer = (el: HTMLElement, type: string, clientY: number) => {
+    el.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientY }));
+    flushSync();
+  };
+
+  it('opens the move buttons for a still press, not for a drag', () => {
     render(Setup);
     type(inputs()[0], 'John');
     const handle = grip('John');
-    handle.dataset.dragged = 'true'; // what a drag leaves behind for the click that ends it
-    handle.click();
-    flushSync();
+
+    // The finger moves past the tap slop: a drag, and the click that ends it is ignored
+    pointer(handle, 'pointerdown', 100);
+    pointer(handle, 'pointermove', 130);
+    pointer(handle, 'pointerup', 130);
+    tap(handle);
     expect(dialog().open).toBe(false);
 
-    handle.click(); // the next tap is a tap again
-    flushSync();
+    // A press that stays put is a tap
+    pointer(handle, 'pointerdown', 100);
+    pointer(handle, 'pointermove', 103);
+    pointer(handle, 'pointerup', 103);
+    tap(handle);
     expect(dialog().open).toBe(true);
+    expect(dialog().querySelector('h2')?.textContent).toBe('Move John');
+  });
+
+  it('opens the move buttons for a team grip without changing the active team', () => {
+    render(Setup);
+    tap(button('Teams'));
+    tap(grip('team 2'));
+    expect(dialog().open).toBe(true);
+    expect(dialog().querySelector('h2')?.textContent).toBe('Move team 2');
+    expect(teamBoxes()[0].classList.contains('active')).toBe(true);
   });
 
   it('moves members only within their team, and teams with the active team following', async () => {

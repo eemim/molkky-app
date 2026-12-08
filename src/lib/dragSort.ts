@@ -50,8 +50,8 @@ export function startDrag(event: PointerEvent, onDrop: (from: number, to: number
   const items = [...list.children].filter(
     (el): el is HTMLElement => el instanceof HTMLElement && el.hasAttribute('data-drag-item'),
   );
-  const from = items.indexOf(item);
   if (items.length < 2) return;
+  const from = items.indexOf(item);
 
   // No focus or text selection from the press; the drag is pointer-only (arrow keys do the rest)
   event.preventDefault();

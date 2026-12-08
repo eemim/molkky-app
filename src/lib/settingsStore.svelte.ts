@@ -4,10 +4,6 @@
 // if the format changes.
 
 export const STORAGE_KEY = 'molkky-settings-v3';
-// Older formats, carried over once and then removed:
-// v2 was { theme, numberPad, keepAwake } (v3 added reorder), v1 was { darkMode }.
-export const V2_STORAGE_KEY = 'molkky-settings-v2';
-export const OLD_STORAGE_KEY = 'molkky-settings-v1';
 
 // theme: 'system' follows the phone's light/dark setting.
 // numberPad: enter points on a 1-12 pad instead of tapping pins.
@@ -47,24 +43,6 @@ export function isValidSettings(value: unknown): value is Settings {
   );
 }
 
-// The v2 format: exactly { theme, numberPad: boolean, keepAwake: boolean }.
-function isValidV2Settings(value: unknown): value is Omit<Settings, 'reorder'> {
-  return (
-    isPlainObject(value) &&
-    hasExactKeys(value, ['theme', 'numberPad', 'keepAwake']) &&
-    THEMES.includes(value.theme as Theme) &&
-    typeof value.numberPad === 'boolean' &&
-    typeof value.keepAwake === 'boolean'
-  );
-}
-
-// The v1 format: exactly { darkMode: boolean }.
-function isValidOldSettings(value: unknown): value is { darkMode: boolean } {
-  return (
-    isPlainObject(value) && hasExactKeys(value, ['darkMode']) && typeof value.darkMode === 'boolean'
-  );
-}
-
 // null where matchMedia is missing (old browsers, jsdom): 'system' then means light.
 const systemDark =
   typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -99,39 +77,11 @@ export function loadSettings() {
     if (raw) {
       const stored: unknown = JSON.parse(raw);
       if (isValidSettings(stored)) Object.assign(settings, stored);
-    } else {
-      migrateOld();
     }
   } catch {
     // Corrupt value: ignore it, the next save overwrites it
   }
   applyTheme();
-}
-
-// No v3 save yet: carry over v2 (if valid, reorder gets the default) or else v1, save as v3,
-// drop the old keys. v1 had no "follow the phone" option, so dark stays dark and light (also
-// the old default) becomes 'system'.
-function migrateOld() {
-  const v2 = localStorage.getItem(V2_STORAGE_KEY);
-  const v1 = localStorage.getItem(OLD_STORAGE_KEY);
-  if (v2 === null && v1 === null) return;
-  try {
-    const old: unknown = JSON.parse(v2 ?? 'null');
-    if (isValidV2Settings(old)) Object.assign(settings, old);
-  } catch {
-    // Corrupt v2 value: try v1, else defaults
-  }
-  if (v2 === null) {
-    try {
-      const old: unknown = JSON.parse(v1 ?? 'null');
-      if (isValidOldSettings(old) && old.darkMode) settings.theme = 'dark';
-    } catch {
-      // Corrupt v1 value: defaults
-    }
-  }
-  save();
-  localStorage.removeItem(V2_STORAGE_KEY);
-  localStorage.removeItem(OLD_STORAGE_KEY);
 }
 
 export function setTheme(theme: Theme) {
