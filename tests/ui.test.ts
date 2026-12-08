@@ -193,8 +193,7 @@ describe('Saved players', () => {
   const teamBoxes = () => [...document.querySelectorAll<HTMLFieldSetElement>('fieldset.team')];
   const memberValues = (team: number) =>
     [...teamBoxes()[team].querySelectorAll<HTMLInputElement>('.members input')].map((i) => i.value);
-  const targets = () => [...document.querySelectorAll<HTMLButtonElement>('button.team-target')];
-  const pressed = () => targets().map((t) => t.getAttribute('aria-pressed'));
+  const targetLine = () => document.querySelector('.target')?.textContent;
 
   it('shows no saved list until a name is starred, then offers it as a chip', () => {
     render(Setup);
@@ -318,7 +317,7 @@ describe('Saved players', () => {
     teamBoxes()[1].click();
     flushSync();
     expect(teamBoxes()[1].classList.contains('active')).toBe(true);
-    expect(document.querySelector('.target')?.textContent).toMatch(/Adding to:\s*Team 2/);
+    expect(targetLine()).toMatch(/Adding to:\s*Team 2/);
     tap(chip('Jane'));
     tap(chip('Max'));
 
@@ -326,23 +325,17 @@ describe('Saved players', () => {
     expect(memberValues(1)).toEqual(['Jane', 'Max']);
   });
 
-  it('picks the target team with the header strip on each team card', () => {
+  it('picks the target team by tapping its card, named in the saved card', () => {
     for (const name of ['Jane', 'John']) saveName(name);
     render(Setup);
     tap(button('Teams'));
     type(inputs()[2], 'Red');
 
-    expect(targets().map((t) => t.getAttribute('aria-label'))).toEqual([
-      'Add saved players to Team 1',
-      'Add saved players to Red',
-    ]);
-    expect(pressed()).toEqual(['true', 'false']);
-    expect(document.querySelector('.target')?.textContent).toMatch(/Adding to:\s*Team 1/);
-
-    tap(targets()[1]);
-    expect(pressed()).toEqual(['false', 'true']);
+    expect(targetLine()).toMatch(/Adding to:\s*Team 1/);
+    tap(teamBoxes()[1].querySelector<HTMLElement>('.team-bar')!);
     expect(teamBoxes()[1].classList.contains('active')).toBe(true);
-    expect(document.querySelector('.target')?.textContent).toMatch(/Adding to:\s*Red/);
+    expect(teamBoxes()[0].classList.contains('active')).toBe(false);
+    expect(targetLine()).toMatch(/Adding to:\s*Red/);
 
     tap(chip('John'));
     expect(memberValues(1)).toEqual(['John']);
@@ -352,14 +345,11 @@ describe('Saved players', () => {
     expect(document.querySelector('.target')).toBeNull();
   });
 
-  it('shows a plain team heading when there are no saved players to add', () => {
+  it('does not select a team when its grip is pressed', () => {
     render(Setup);
     tap(button('Teams'));
-    expect(targets()).toEqual([]);
-    expect([...document.querySelectorAll('.team-title')].map((t) => t.textContent)).toEqual([
-      'Team 1',
-      'Team 2',
-    ]);
+    tap(document.querySelector<HTMLButtonElement>('[aria-label="Reorder team 2"]')!);
+    expect(teamBoxes()[0].classList.contains('active')).toBe(true);
   });
 
   it('selects a team box on a tap, not when a touch starts (it may be a scroll)', () => {
@@ -479,6 +469,27 @@ describe('Reordering in Setup', () => {
     expect(document.querySelector('[aria-label="Move player 1 down"]')).toBeTruthy();
   });
 
+  it('puts the team controls in the bar at the top of each team card', () => {
+    render(Setup);
+    button('Teams').click();
+    flushSync();
+    const bars = () => [...document.querySelectorAll('.team-bar')];
+    expect(bars().map((b) => b.querySelector('[data-grip]')?.getAttribute('aria-label'))).toEqual([
+      'Reorder team 1',
+      'Reorder team 2',
+    ]);
+    // One member: nothing to reorder, so no member grip
+    expect(document.querySelector('.members [data-grip]')).toBeNull();
+    unmount(component!);
+
+    setReorder('arrows');
+    render(Setup);
+    button('Teams').click();
+    flushSync();
+    expect(bars()[0].querySelector('[aria-label="Move team 1 down"]')).toBeTruthy();
+    expect(bars()[1].querySelector('[aria-label="Move team 2 up"]')).toBeTruthy();
+  });
+
   it('moves a player with the arrow keys on its grip and keeps the focus on it', async () => {
     render(Setup);
     type(inputs()[0], 'John');
@@ -502,7 +513,6 @@ describe('Reordering in Setup', () => {
   });
 
   it('moves members only within their team, and teams with the active team following', async () => {
-    saveName('Jane'); // saved players give the teams their target header
     render(Setup);
     button('Teams').click();
     flushSync();

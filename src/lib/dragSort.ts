@@ -5,12 +5,21 @@
 // (other children, like an "Add" button, are ignored). The handle calls `startDrag` from
 // `onpointerdown` and needs `touch-action: none`, so the browser does not scroll instead.
 
-// Where the dragged item lands: the number of other items whose middle is above the dragged
-// item's middle. `mids` are the items' vertical middles when the drag started.
-export function targetIndex(mids: number[], from: number, draggedMid: number): number {
-  let to = 0;
+// Where the dragged item lands. Moving down, it passes an item once its bottom edge is below
+// that item's middle; moving up, once its top edge is above it. (Comparing middles instead
+// would never reach the last place: the dragged item stops at the end of the list, which is
+// exactly where its middle meets the last item's middle.) `mids` are the items' vertical
+// middles when the drag started.
+export function targetIndex(
+  mids: number[],
+  from: number,
+  draggedTop: number,
+  draggedBottom: number,
+): number {
+  let to = from;
   mids.forEach((mid, i) => {
-    if (i !== from && mid < draggedMid) to += 1;
+    if (i > from && mid < draggedBottom) to += 1;
+    if (i < from && mid > draggedTop) to -= 1;
   });
   return to;
 }
@@ -50,6 +59,7 @@ export function startDrag(event: PointerEvent, onDrop: (from: number, to: number
   const rects = items.map((el) => el.getBoundingClientRect());
   const mids = rects.map((r) => r.top + startScroll + r.height / 2);
   const own = rects[from];
+  const ownTop = own.top + startScroll;
   const neighbour = rects[from + 1] ?? rects[from - 1];
   const gap = Math.abs(
     from + 1 < rects.length ? neighbour.top - own.bottom : own.top - neighbour.bottom,
@@ -84,7 +94,7 @@ export function startDrag(event: PointerEvent, onDrop: (from: number, to: number
     else if (down > 0) window.scrollBy(0, Math.min(MAX_SCROLL, Math.ceil(down / 4)));
 
     const dy = Math.min(maxDy, Math.max(minDy, pointerY - startY + window.scrollY - startScroll));
-    to = targetIndex(mids, from, mids[from] + dy);
+    to = targetIndex(mids, from, ownTop + dy, ownTop + dy + own.height);
     items.forEach((el, i) => {
       const offset = i === from ? dy : shiftFor(i, from, to, size);
       el.style.transform = offset ? `translateY(${offset}px)` : '';
