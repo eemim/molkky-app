@@ -9,7 +9,7 @@ import { ordinal } from '../src/lib/PlaceBadge.svelte';
 import { reset, start, view, throwPins, showResults } from '../src/lib/gameStore.svelte';
 import { loadSavedNames, saveName, savedNames } from '../src/lib/namesStore.svelte';
 import { MAX_SAVED_NAMES } from '../src/lib/names';
-import { loadSettings, setNumberPad } from '../src/lib/settingsStore.svelte';
+import { loadSettings, setNumberPad, setReorder } from '../src/lib/settingsStore.svelte';
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -193,6 +193,8 @@ describe('Saved players', () => {
   const teamBoxes = () => [...document.querySelectorAll<HTMLFieldSetElement>('fieldset.team')];
   const memberValues = (team: number) =>
     [...teamBoxes()[team].querySelectorAll<HTMLInputElement>('.members input')].map((i) => i.value);
+  const targets = () => [...document.querySelectorAll<HTMLButtonElement>('button.team-target')];
+  const pressed = () => targets().map((t) => t.getAttribute('aria-pressed'));
 
   it('shows no saved list until a name is starred, then offers it as a chip', () => {
     render(Setup);
@@ -316,7 +318,7 @@ describe('Saved players', () => {
     teamBoxes()[1].click();
     flushSync();
     expect(teamBoxes()[1].classList.contains('active')).toBe(true);
-    expect(document.querySelector('.pill.on')?.textContent).toMatch(/Team 2/);
+    expect(document.querySelector('.target')?.textContent).toMatch(/Adding to:\s*Team 2/);
     tap(chip('Jane'));
     tap(chip('Max'));
 
@@ -324,26 +326,40 @@ describe('Saved players', () => {
     expect(memberValues(1)).toEqual(['Jane', 'Max']);
   });
 
-  it('picks the target team from the pills in the saved card', () => {
+  it('picks the target team with the header strip on each team card', () => {
     for (const name of ['Jane', 'John']) saveName(name);
     render(Setup);
     tap(button('Teams'));
     type(inputs()[2], 'Red');
 
-    const radios = () => [...document.querySelectorAll<HTMLInputElement>('.picker input')];
-    expect(radios().map((r) => r.checked)).toEqual([true, false]);
-    expect(document.querySelector('.picker')?.textContent).toMatch(/Team 1.*Red/s);
+    expect(targets().map((t) => t.getAttribute('aria-label'))).toEqual([
+      'Add saved players to Team 1',
+      'Add saved players to Red',
+    ]);
+    expect(pressed()).toEqual(['true', 'false']);
+    expect(document.querySelector('.target')?.textContent).toMatch(/Adding to:\s*Team 1/);
 
-    tap(radios()[1]);
-    expect(radios().map((r) => r.checked)).toEqual([false, true]);
+    tap(targets()[1]);
+    expect(pressed()).toEqual(['false', 'true']);
     expect(teamBoxes()[1].classList.contains('active')).toBe(true);
+    expect(document.querySelector('.target')?.textContent).toMatch(/Adding to:\s*Red/);
 
     tap(chip('John'));
     expect(memberValues(1)).toEqual(['John']);
 
-    // Edit mode is for removing saved names, so the team picker steps aside
+    // Edit mode is for removing saved names, so the "Adding to" line steps aside
     tap(button('Edit'));
-    expect(document.querySelector('.picker')).toBeNull();
+    expect(document.querySelector('.target')).toBeNull();
+  });
+
+  it('shows a plain team heading when there are no saved players to add', () => {
+    render(Setup);
+    tap(button('Teams'));
+    expect(targets()).toEqual([]);
+    expect([...document.querySelectorAll('.team-title')].map((t) => t.textContent)).toEqual([
+      'Team 1',
+      'Team 2',
+    ]);
   });
 
   it('selects a team box on a tap, not when a touch starts (it may be a scroll)', () => {
@@ -367,6 +383,7 @@ describe('Saved players', () => {
   });
 
   it('keeps the same team active when the teams are reordered or removed', () => {
+    setReorder('arrows');
     render(Setup);
     tap(button('Teams'));
     type(inputs()[2], 'Blue');
@@ -428,6 +445,89 @@ describe('Saved players', () => {
 
     expect(view.state?.players.map((p) => p.name)).toEqual(['John', 'Jane']);
     expect(savedNames.list).toEqual(['John', 'Jane', 'Max']);
+  });
+});
+
+describe('Reordering in Setup', () => {
+  const type = (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  const grips = () => [...document.querySelectorAll<HTMLButtonElement>('[data-grip]')];
+  const grip = (name: string) =>
+    document.querySelector<HTMLButtonElement>(`[aria-label="Reorder ${name}"]`)!;
+  const press = async (el: HTMLElement, key: string) => {
+    el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    flushSync();
+    await tick();
+  };
+  const teamBoxes = () => [...document.querySelectorAll<HTMLFieldSetElement>('fieldset.team')];
+  const memberValues = (team: number) =>
+    [...teamBoxes()[team].querySelectorAll<HTMLInputElement>('.members input')].map((i) => i.value);
+  const announced = () => document.querySelector('[aria-live="polite"]')?.textContent;
+
+  it('shows grips in Drag mode (the default) and arrow buttons in Arrows mode', () => {
+    render(Setup);
+    expect(grips()).toHaveLength(2);
+    expect(document.querySelector('[aria-label="Move player 1 down"]')).toBeNull();
+    unmount(component!);
+
+    setReorder('arrows');
+    render(Setup);
+    expect(grips()).toHaveLength(0);
+    expect(document.querySelector('[aria-label="Move player 1 down"]')).toBeTruthy();
+  });
+
+  it('moves a player with the arrow keys on its grip and keeps the focus on it', async () => {
+    render(Setup);
+    type(inputs()[0], 'John');
+    type(inputs()[1], 'Jane');
+    button('+ Add player').click();
+    flushSync();
+    type(inputs()[2], 'Max');
+
+    grip('John').focus();
+    await press(grip('John'), 'ArrowDown');
+    expect(inputs().map((i) => i.value)).toEqual(['Jane', 'John', 'Max']);
+    expect(document.activeElement).toBe(grip('John'));
+    expect(announced()).toBe('John moved to position 2 of 3');
+
+    await press(grip('John'), 'ArrowDown');
+    await press(grip('John'), 'ArrowDown'); // already last: stays
+    expect(inputs().map((i) => i.value)).toEqual(['Jane', 'Max', 'John']);
+
+    await press(grip('Max'), 'ArrowUp');
+    expect(inputs().map((i) => i.value)).toEqual(['Max', 'Jane', 'John']);
+  });
+
+  it('moves members only within their team, and teams with the active team following', async () => {
+    saveName('Jane'); // saved players give the teams their target header
+    render(Setup);
+    button('Teams').click();
+    flushSync();
+    type(inputs()[0], 'Red');
+    type(inputs()[2], 'Blue');
+    type(inputs()[1], 'John');
+    button('+ Add member').click();
+    flushSync();
+    type(teamBoxes()[0].querySelectorAll<HTMLInputElement>('.members input')[1], 'Max');
+
+    await press(grip('John'), 'ArrowDown');
+    expect(memberValues(0)).toEqual(['Max', 'John']);
+    await press(grip('John'), 'ArrowDown'); // last in Red: does not jump to Blue
+    expect(memberValues(0)).toEqual(['Max', 'John']);
+    expect(memberValues(1)).toEqual(['']);
+
+    // Red is active; moving Blue above it keeps Red active
+    expect(teamBoxes()[0].classList.contains('active')).toBe(true);
+    await press(grip('Blue'), 'ArrowUp');
+    expect(teamBoxes().map((t) => t.querySelector<HTMLInputElement>('.team-name')?.value)).toEqual([
+      'Blue',
+      'Red',
+    ]);
+    expect(teamBoxes()[1].classList.contains('active')).toBe(true);
+    expect(document.activeElement).toBe(grip('Blue'));
   });
 });
 

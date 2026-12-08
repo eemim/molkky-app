@@ -6,6 +6,8 @@
   import Icon from './Icon.svelte';
   import { MAX_SAVED_NAMES, canSave } from './names';
   import { savedNames, forgetName, markPlayed, toggleSavedName } from './namesStore.svelte';
+  import { settings } from './settingsStore.svelte';
+  import { startDrag } from './dragSort';
 
   type Mode = 'individuals' | 'teams';
   type Team = { name: string; members: string[] };
@@ -153,7 +155,10 @@
         : 'Name the teams, then add their members in throwing order.',
   );
   const introId = `${errorId}-intro`;
-  const pickerId = `${errorId}-picker`;
+  const gripHintId = `${errorId}-grip-hint`;
+
+  // Drag mode: a grip handle on each row instead of the up/down arrow buttons
+  let dragMode = $derived(settings.reorder === 'drag');
 
   function selectMode(next: Mode) {
     mode = next;
@@ -193,8 +198,8 @@
     while (players.length < MIN_PLAYERS) players.push('');
   }
 
-  function movePlayer(index: number, step: number) {
-    players = moveItem(players, index, index + step);
+  function movePlayer(index: number, to: number) {
+    players = moveItem(players, index, to);
   }
 
   // A new team becomes the active one, since it is the one you are about to fill
@@ -203,7 +208,7 @@
     activeTeam = teams.length - 1;
   }
 
-  // The active team stays the same team when others are removed or moved
+  // The active team stays the same team when others are removed or moved (by any distance)
   function removeTeam(index: number) {
     teams.splice(index, 1);
     if (index < activeTeam) activeTeam -= 1;
@@ -211,12 +216,12 @@
     activeTeam = Math.min(activeTeam, teams.length - 1);
   }
 
-  function moveTeam(index: number, step: number) {
-    const to = index + step;
-    if (to < 0 || to >= teams.length) return;
+  function moveTeam(index: number, to: number) {
+    if (to < 0 || to >= teams.length || to === index) return;
     teams = moveItem(teams, index, to);
     if (activeTeam === index) activeTeam = to;
-    else if (activeTeam === to) activeTeam = index;
+    else if (index < activeTeam && to >= activeTeam) activeTeam -= 1;
+    else if (index > activeTeam && to <= activeTeam) activeTeam += 1;
   }
 
   function addMember(teamIndex: number) {
@@ -248,9 +253,36 @@
     if (members.length === 0) members.push('');
   }
 
-  function moveMember(teamIndex: number, memberIndex: number, step: number) {
+  function moveMember(teamIndex: number, memberIndex: number, to: number) {
     const team = teams[teamIndex];
-    team.members = moveItem(team.members, memberIndex, memberIndex + step);
+    team.members = moveItem(team.members, memberIndex, to);
+  }
+
+  // Read out after a keyboard move on a grip (the visual move says it for sighted users)
+  let announcement = $state('');
+
+  // Arrow keys on a grip move its row one place. The rows are keyed by position, so after the
+  // move the focus goes to the grip now at the new position: the same name, one place on.
+  async function gripKeydown(
+    event: KeyboardEvent,
+    index: number,
+    length: number,
+    label: string,
+    move: (from: number, to: number) => void,
+  ) {
+    const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+    if (step === 0 || !(event.currentTarget instanceof HTMLElement)) return;
+    event.preventDefault();
+    const to = index + step;
+    if (to < 0 || to >= length) return;
+    const list = event.currentTarget.closest('[data-drag-item]')?.parentElement;
+    move(index, to);
+    announcement = `${label} moved to position ${to + 1} of ${length}`;
+    await tick();
+    list
+      ?.querySelectorAll(':scope > [data-drag-item]')
+      [to]?.querySelector<HTMLElement>('[data-grip]')
+      ?.focus();
   }
 </script>
 
@@ -272,6 +304,26 @@
   </button>
 {/snippet}
 
+{#snippet grip(
+  label: string,
+  index: number,
+  length: number,
+  move: (from: number, to: number) => void,
+)}
+  <button
+    type="button"
+    class="icon-button grip"
+    data-grip
+    aria-label={`Reorder ${label}`}
+    aria-describedby={gripHintId}
+    disabled={length < 2}
+    onpointerdown={(event) => startDrag(event, move)}
+    onkeydown={(event) => gripKeydown(event, index, length, label, move)}
+  >
+    <Icon name="grip-vertical" />
+  </button>
+{/snippet}
+
 {#snippet savedBar()}
   {#if savedNames.list.length > 0}
     <div class="saved" class:sticky={savedSticky} bind:offsetHeight={savedHeight}>
@@ -282,26 +334,11 @@
         </button>
       </div>
       {#if mode === 'teams' && !managingNames}
-        <!-- Which team the chips add to. Native radios give arrow keys and announcements for free;
-             the labels are the 44px pills. Tapping a team box still selects it too. -->
-        <div class="picker" role="radiogroup" aria-labelledby={`${pickerId}-label`}>
-          <span class="picker-label" id={`${pickerId}-label`}>Add to:</span>
-          {#each teams as team, teamIndex (teamIndex)}
-            <label class="pill" class:on={teamIndex === activeTeam}>
-              <input
-                type="radio"
-                class="visually-hidden"
-                name={pickerId}
-                checked={teamIndex === activeTeam}
-                onchange={() => (activeTeam = teamIndex)}
-              />
-              {#if teamIndex === activeTeam}
-                <Icon name="check" size={16} />
-              {/if}
-              <span class="truncate">{team.name.trim() || `Team ${teamIndex + 1}`}</span>
-            </label>
-          {/each}
-        </div>
+        <!-- Which team the chips add to. Picked with the header strip on each team card. -->
+        <p class="target">
+          <span>Adding to:</span>
+          <strong class="truncate">{activeTeamLabel}</strong>
+        </p>
       {/if}
       <div class="chips">
         {#each visibleNames as name (name)}
@@ -416,12 +453,18 @@
         <div class="group">
           <div class="list-heading">
             <span>Players: {players.length}</span>
-            <span class="order-label" aria-hidden="true">Order</span>
+            {#if !dragMode}
+              <span class="order-label" aria-hidden="true">Order</span>
+            {/if}
           </div>
 
           <div class="list">
             {#each players as player, index (index)}
-              <div class="row player-row">
+              {@const label = player.trim() || `player ${index + 1}`}
+              <div class="row player-row" class:drag={dragMode} data-drag-item>
+                {#if dragMode}
+                  {@render grip(label, index, players.length, movePlayer)}
+                {/if}
                 <span class="number" aria-hidden="true">{index + 1}</span>
                 <div class="field">
                   <input
@@ -436,30 +479,32 @@
                   />
                   {@render star(player)}
                 </div>
-                <button
-                  type="button"
-                  class="icon-button"
-                  onclick={() => movePlayer(index, -1)}
-                  disabled={index === 0}
-                  aria-label={`Move ${player.trim() || `player ${index + 1}`} up`}
-                >
-                  <Icon name="chevron-up" />
-                </button>
-                <button
-                  type="button"
-                  class="icon-button"
-                  onclick={() => movePlayer(index, 1)}
-                  disabled={index === players.length - 1}
-                  aria-label={`Move ${player.trim() || `player ${index + 1}`} down`}
-                >
-                  <Icon name="chevron-down" />
-                </button>
+                {#if !dragMode}
+                  <button
+                    type="button"
+                    class="icon-button"
+                    onclick={() => movePlayer(index, index - 1)}
+                    disabled={index === 0}
+                    aria-label={`Move ${label} up`}
+                  >
+                    <Icon name="chevron-up" />
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-button"
+                    onclick={() => movePlayer(index, index + 1)}
+                    disabled={index === players.length - 1}
+                    aria-label={`Move ${label} down`}
+                  >
+                    <Icon name="chevron-down" />
+                  </button>
+                {/if}
                 <button
                   type="button"
                   class="icon-button"
                   onclick={() => removePlayer(index)}
                   disabled={players.length <= MIN_PLAYERS && isBlank(player)}
-                  aria-label={`Remove ${player.trim() || `player ${index + 1}`}`}
+                  aria-label={`Remove ${label}`}
                 >
                   <Icon name="trash" />
                 </button>
@@ -473,24 +518,58 @@
         <div class="group">
           <div class="list-heading in-teams">
             <span>Teams: {teams.length}</span>
-            <span class="order-label" aria-hidden="true">Order</span>
+            {#if !dragMode}
+              <span class="order-label" aria-hidden="true">Order</span>
+            {/if}
           </div>
 
           <div class="team-list">
             {#each teams as team, teamIndex (teamIndex)}
-              <!-- Tapping anywhere in a team makes it the target for saved-name chips. This is a
-                   pointer shortcut: keyboard and screen reader users have the "Add to" radios,
-                   and focusing a field in the team selects it too. -->
+              {@const teamLabel = team.name.trim() || `Team ${teamIndex + 1}`}
+              {@const isActive = teamIndex === activeTeam}
+              <!-- The header strip picks the team the saved-name chips add to (a real button, so
+                   it works with a keyboard and a screen reader). Tapping elsewhere in the team
+                   or focusing one of its fields selects it too: a pointer shortcut. -->
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
               <fieldset
                 class="team"
-                class:active={teamIndex === activeTeam}
+                class:active={isActive}
+                data-drag-item
                 onfocusin={() => (activeTeam = teamIndex)}
                 onclick={(event) => selectTeam(event, teamIndex)}
               >
                 <legend class="visually-hidden">Team {teamIndex + 1}</legend>
 
-                <div class="row team-row">
+                <div class="team-head" class:drag={dragMode}>
+                  {#if dragMode}
+                    {@render grip(teamLabel, teamIndex, teams.length, moveTeam)}
+                  {/if}
+                  {#if savedNames.list.length > 0}
+                    <button
+                      type="button"
+                      class="team-target"
+                      aria-pressed={isActive}
+                      aria-label={`Add saved players to ${teamLabel}`}
+                      onclick={() => (activeTeam = teamIndex)}
+                    >
+                      <span class="team-title truncate">Team {teamIndex + 1}</span>
+                      {#if isActive}
+                        <span class="team-status on">
+                          <Icon name="check" size={16} />
+                          Adding here
+                        </span>
+                      {:else}
+                        <span class="team-status">Add here</span>
+                      {/if}
+                    </button>
+                  {:else}
+                    <span class="team-target plain">
+                      <span class="team-title">Team {teamIndex + 1}</span>
+                    </span>
+                  {/if}
+                </div>
+
+                <div class="row team-row" class:drag={dragMode}>
                   <input
                     type="text"
                     enterkeyhint="done"
@@ -502,24 +581,26 @@
                     aria-invalid={missing(team.name)}
                     aria-describedby={missing(team.name) ? errorId : undefined}
                   />
-                  <button
-                    type="button"
-                    class="icon-button"
-                    onclick={() => moveTeam(teamIndex, -1)}
-                    disabled={teamIndex === 0}
-                    aria-label={`Move ${team.name.trim() || `team ${teamIndex + 1}`} up`}
-                  >
-                    <Icon name="chevron-up" />
-                  </button>
-                  <button
-                    type="button"
-                    class="icon-button"
-                    onclick={() => moveTeam(teamIndex, 1)}
-                    disabled={teamIndex === teams.length - 1}
-                    aria-label={`Move ${team.name.trim() || `team ${teamIndex + 1}`} down`}
-                  >
-                    <Icon name="chevron-down" />
-                  </button>
+                  {#if !dragMode}
+                    <button
+                      type="button"
+                      class="icon-button"
+                      onclick={() => moveTeam(teamIndex, teamIndex - 1)}
+                      disabled={teamIndex === 0}
+                      aria-label={`Move ${team.name.trim() || `team ${teamIndex + 1}`} up`}
+                    >
+                      <Icon name="chevron-up" />
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-button"
+                      onclick={() => moveTeam(teamIndex, teamIndex + 1)}
+                      disabled={teamIndex === teams.length - 1}
+                      aria-label={`Move ${team.name.trim() || `team ${teamIndex + 1}`} down`}
+                    >
+                      <Icon name="chevron-down" />
+                    </button>
+                  {/if}
                   <button
                     type="button"
                     class="icon-button"
@@ -533,7 +614,13 @@
 
                 <ol class="members">
                   {#each team.members as member, memberIndex (memberIndex)}
-                    <li class="row member-row">
+                    {@const memberLabel = member.trim() || `member ${memberIndex + 1}`}
+                    <li class="row member-row" class:drag={dragMode} data-drag-item>
+                      {#if dragMode}
+                        {@render grip(memberLabel, memberIndex, team.members.length, (from, to) =>
+                          moveMember(teamIndex, from, to),
+                        )}
+                      {/if}
                       <span class="number" aria-hidden="true">{memberIndex + 1}</span>
                       <div class="field">
                         <input
@@ -548,30 +635,32 @@
                         />
                         {@render star(member)}
                       </div>
-                      <button
-                        type="button"
-                        class="icon-button"
-                        onclick={() => moveMember(teamIndex, memberIndex, -1)}
-                        disabled={memberIndex === 0}
-                        aria-label={`Move ${member.trim() || `member ${memberIndex + 1}`} up`}
-                      >
-                        <Icon name="chevron-up" />
-                      </button>
-                      <button
-                        type="button"
-                        class="icon-button"
-                        onclick={() => moveMember(teamIndex, memberIndex, 1)}
-                        disabled={memberIndex === team.members.length - 1}
-                        aria-label={`Move ${member.trim() || `member ${memberIndex + 1}`} down`}
-                      >
-                        <Icon name="chevron-down" />
-                      </button>
+                      {#if !dragMode}
+                        <button
+                          type="button"
+                          class="icon-button"
+                          onclick={() => moveMember(teamIndex, memberIndex, memberIndex - 1)}
+                          disabled={memberIndex === 0}
+                          aria-label={`Move ${memberLabel} up`}
+                        >
+                          <Icon name="chevron-up" />
+                        </button>
+                        <button
+                          type="button"
+                          class="icon-button"
+                          onclick={() => moveMember(teamIndex, memberIndex, memberIndex + 1)}
+                          disabled={memberIndex === team.members.length - 1}
+                          aria-label={`Move ${memberLabel} down`}
+                        >
+                          <Icon name="chevron-down" />
+                        </button>
+                      {/if}
                       <button
                         type="button"
                         class="icon-button"
                         onclick={() => removeMember(teamIndex, memberIndex)}
                         disabled={team.members.length <= 1 && isBlank(member)}
-                        aria-label={`Remove ${member.trim() || `member ${memberIndex + 1}`}`}
+                        aria-label={`Remove ${memberLabel}`}
                       >
                         <Icon name="trash" />
                       </button>
@@ -615,6 +704,8 @@
       </div>
     </div>
   </form>
+  <p class="visually-hidden" id={gripHintId}>Drag, or use the up and down arrow keys.</p>
+  <p class="visually-hidden" aria-live="polite">{announcement}</p>
 </section>
 
 <style>
@@ -732,14 +823,78 @@
     align-items: center;
     gap: var(--space-2);
   }
-  .player-row {
+  .player-row,
+  .member-row {
     grid-template-columns: 2ch 1fr auto auto auto;
   }
   .team-row {
     grid-template-columns: 1fr auto auto auto;
   }
-  .member-row {
-    grid-template-columns: 2ch 1fr auto auto auto;
+  /* Drag mode: grip, number, name, remove */
+  .player-row.drag,
+  .member-row.drag {
+    grid-template-columns: 44px 2ch 1fr auto;
+  }
+  .team-row.drag {
+    grid-template-columns: 1fr auto;
+  }
+  /* The grip takes the press itself, so the page does not scroll instead of dragging */
+  .grip {
+    touch-action: none;
+    cursor: grab;
+  }
+  .team-head {
+    display: grid;
+    grid-template-columns: 1fr;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .team-head.drag {
+    grid-template-columns: 44px 1fr;
+  }
+  /* The big target for "add saved players here": the whole width of the card */
+  .team-target {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+    min-height: 48px;
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    color: var(--text);
+    text-align: left;
+    transition: background-color 120ms ease;
+  }
+  .team-target.plain {
+    min-height: 44px;
+    background: none;
+    padding-inline: 0;
+  }
+  .team.active .team-target:not(.plain) {
+    background: var(--success-bg);
+  }
+  .team-title {
+    font-weight: 700;
+  }
+  .team-status {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--space-1);
+    font-size: 0.9rem;
+    color: var(--text-muted);
+  }
+  .team-status.on {
+    font-weight: 600;
+    color: var(--primary);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .team-target {
+      transition: none;
+    }
   }
   .number {
     color: var(--text-muted);
@@ -817,7 +972,7 @@
   .saved.sticky {
     position: sticky;
     top: var(--space-2);
-    z-index: 1;
+    z-index: 2; /* above a row lifted by dragging (z-index 1) */
     box-shadow: var(--shadow-sticky);
   }
   .saved-heading {
@@ -827,45 +982,16 @@
     gap: var(--space-2);
     font-weight: 600;
   }
-  .picker {
+  .target {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .picker-label {
+    align-items: baseline;
+    gap: var(--space-1);
+    min-width: 0;
+    margin: 0;
     color: var(--text-muted);
   }
-  /* Distinct from the name chips: a selected chip is solid green, the selected team is tinted */
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    max-width: var(--name-max);
-    min-height: 44px;
-    padding: 0 var(--space-3);
-    border: 2px solid var(--border);
-    border-radius: 999px;
-    background: var(--surface);
-    font-weight: 600;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      border-color 120ms ease;
-  }
-  .pill.on {
-    border-color: var(--primary);
-    background: var(--success-bg);
+  .target strong {
     color: var(--primary);
-  }
-  .pill:has(input:focus-visible) {
-    outline: 3px solid var(--primary);
-    outline-offset: 2px;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .pill {
-      transition: none;
-    }
   }
   .manage {
     min-height: 44px;

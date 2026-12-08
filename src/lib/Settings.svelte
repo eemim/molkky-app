@@ -5,14 +5,18 @@
     settings,
     setKeepAwake,
     setNumberPad,
+    setReorder,
     setTheme,
+    REORDERS,
     THEMES,
+    type Reorder,
     type Theme,
   } from './settingsStore.svelte';
 
   let { onBack }: { onBack: () => void } = $props();
 
   const themeLabels: Record<Theme, string> = { system: 'System', light: 'Light', dark: 'Dark' };
+  const reorderLabels: Record<Reorder, string> = { drag: 'Drag', arrows: 'Arrows' };
   // Checked once: support does not change while the app is open.
   const canKeepAwake = keepAwakeSupported();
 </script>
@@ -82,6 +86,25 @@
       </span>
       <span class="track" aria-hidden="true"><span class="thumb"></span></span>
     </button>
+
+    <fieldset class="theme-row">
+      <legend class="label">Reorder players and teams</legend>
+      <div class="segments two">
+        {#each REORDERS as reorder (reorder)}
+          <label class="segment" class:on={settings.reorder === reorder}>
+            <input
+              type="radio"
+              class="visually-hidden"
+              name="reorder"
+              value={reorder}
+              checked={settings.reorder === reorder}
+              onchange={() => setReorder(reorder)}
+            />
+            {reorderLabels[reorder]}
+          </label>
+        {/each}
+      </div>
+    </fieldset>
   </div>
 </section>
 
@@ -161,6 +184,9 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-2);
+  }
+  .segments.two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .segment {
     display: grid;
