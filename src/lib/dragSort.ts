@@ -34,6 +34,7 @@ export function shiftFor(i: number, from: number, to: number, size: number): num
 
 const EDGE = 64; // px from the top/bottom of the screen where dragging scrolls the page
 const MAX_SCROLL = 16; // px per frame
+const TAP_SLOP = 6; // px a finger may wander and still count as a tap
 
 export function startDrag(event: PointerEvent, onDrop: (from: number, to: number) => void) {
   if (event.button !== 0) return;
@@ -43,6 +44,8 @@ export function startDrag(event: PointerEvent, onDrop: (from: number, to: number
   const list = found?.parentElement;
   if (!found || !list) return;
   const item: HTMLElement = found;
+  // Set below when the press turns into a drag; the click that follows is then not a tap
+  delete handle.dataset.dragged;
 
   const items = [...list.children].filter(
     (el): el is HTMLElement => el instanceof HTMLElement && el.hasAttribute('data-drag-item'),
@@ -73,10 +76,13 @@ export function startDrag(event: PointerEvent, onDrop: (from: number, to: number
   for (const el of items) {
     if (el !== item && !reduceMotion) el.style.transition = 'transform 150ms ease';
   }
+  // A see-through item gets the card colour while lifted; one with its own (an active team's
+  // tint) keeps it
+  const seeThrough = getComputedStyle(item).backgroundColor === 'rgba(0, 0, 0, 0)';
   Object.assign(item.style, {
     position: 'relative',
     zIndex: '1',
-    background: 'var(--surface)',
+    background: seeThrough ? 'var(--surface)' : '',
     boxShadow: 'var(--shadow-raised)',
     borderRadius: 'var(--radius-sm)',
   });
@@ -104,6 +110,7 @@ export function startDrag(event: PointerEvent, onDrop: (from: number, to: number
 
   function onMove(e: PointerEvent) {
     pointerY = e.clientY;
+    if (Math.abs(pointerY - startY) > TAP_SLOP) handle.dataset.dragged = 'true';
   }
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Escape') finish(false);

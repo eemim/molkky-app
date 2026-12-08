@@ -4,6 +4,7 @@
   import { MAX_TEAM_SIZE, validRoster } from './molkky';
   import { moveItem } from './list';
   import Icon from './Icon.svelte';
+  import Modal from './Modal.svelte';
   import { MAX_SAVED_NAMES, canSave } from './names';
   import { savedNames, forgetName, markPlayed, toggleSavedName } from './namesStore.svelte';
   import { settings } from './settingsStore.svelte';
@@ -258,31 +259,82 @@
     team.members = moveItem(team.members, memberIndex, to);
   }
 
+  // The three kinds of reorderable list. A grip, its keyboard moves and the move menu all
+  // work on one of these plus a position in it.
+  type ReorderList = { kind: 'players' } | { kind: 'teams' } | { kind: 'members'; team: number };
+  const PLAYER_LIST: ReorderList = { kind: 'players' };
+  const TEAM_LIST: ReorderList = { kind: 'teams' };
+
+  function rowsOf(list: ReorderList): string[] {
+    if (list.kind === 'players') return players;
+    if (list.kind === 'teams') return teams.map((team) => team.name);
+    return teams[list.team]?.members ?? [];
+  }
+
+  function rowLabel(list: ReorderList, index: number): string {
+    const word = list.kind === 'players' ? 'player' : list.kind === 'teams' ? 'team' : 'member';
+    return rowsOf(list)[index]?.trim() || `${word} ${index + 1}`;
+  }
+
+  function moveRow(list: ReorderList, from: number, to: number) {
+    if (list.kind === 'players') movePlayer(from, to);
+    else if (list.kind === 'teams') moveTeam(from, to);
+    else moveMember(list.team, from, to);
+  }
+
+  const gripKey = (list: ReorderList, index: number) =>
+    list.kind === 'members' ? `members-${list.team}-${index}` : `${list.kind}-${index}`;
+
+  // Rows are keyed by position, so after a move the same name sits under another grip
+  async function focusGrip(list: ReorderList, index: number) {
+    await tick();
+    form?.querySelector<HTMLElement>(`[data-grip="${gripKey(list, index)}"]`)?.focus();
+  }
+
   // Read out after a keyboard move on a grip (the visual move says it for sighted users)
   let announcement = $state('');
 
-  // Arrow keys on a grip move its row one place. The rows are keyed by position, so after the
-  // move the focus goes to the grip now at the new position: the same name, one place on.
-  async function gripKeydown(
-    event: KeyboardEvent,
-    index: number,
-    length: number,
-    label: string,
-    move: (from: number, to: number) => void,
-  ) {
+  // Arrow keys on a grip move its row one place, and the focus follows the row
+  function gripKeydown(event: KeyboardEvent, list: ReorderList, index: number) {
     const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
-    if (step === 0 || !(event.currentTarget instanceof HTMLElement)) return;
+    if (step === 0) return;
     event.preventDefault();
+    const length = rowsOf(list).length;
     const to = index + step;
     if (to < 0 || to >= length) return;
-    const list = event.currentTarget.closest('[data-drag-item]')?.parentElement;
-    move(index, to);
+    const label = rowLabel(list, index);
+    moveRow(list, index, to);
     announcement = `${label} moved to position ${to + 1} of ${length}`;
-    await tick();
-    list
-      ?.querySelectorAll(':scope > [data-drag-item]')
-      [to]?.querySelector<HTMLElement>('[data-grip]')
-      ?.focus();
+    focusGrip(list, to);
+  }
+
+  // Tapping a grip (or Enter/Space on it) opens a menu with Move up / Move down buttons: the
+  // single-tap alternative to dragging. A click that ends a drag is not a tap.
+  let moveMenu = $state<ReturnType<typeof Modal> | undefined>(undefined);
+  let moving = $state<{ list: ReorderList; index: number } | null>(null);
+  let movingLength = $derived(moving ? rowsOf(moving.list).length : 0);
+
+  function openMoveMenu(event: MouseEvent, list: ReorderList, index: number) {
+    const grip = event.currentTarget;
+    if (grip instanceof HTMLElement && grip.dataset.dragged) {
+      delete grip.dataset.dragged;
+      return;
+    }
+    moving = { list, index };
+    moveMenu?.open();
+  }
+
+  function moveInMenu(step: number) {
+    if (!moving) return;
+    const to = moving.index + step;
+    if (to < 0 || to >= movingLength) return;
+    moveRow(moving.list, moving.index, to);
+    moving.index = to;
+  }
+
+  function closeMoveMenu() {
+    moveMenu?.close();
+    if (moving) focusGrip(moving.list, moving.index);
   }
 </script>
 
@@ -306,23 +358,23 @@
 
 <!-- A list with one row has nothing to reorder: an empty slot keeps the names aligned -->
 {#snippet grip(
-  label: string,
+  list: ReorderList,
   index: number,
-  length: number,
-  move: (from: number, to: number) => void,
   icon: 'grip-vertical' | 'grip-horizontal' = 'grip-vertical',
 )}
-  {#if length < 2}
+  {#if rowsOf(list).length < 2}
     <span class="grip-slot" aria-hidden="true"></span>
   {:else}
     <button
       type="button"
       class="icon-button grip"
-      data-grip
-      aria-label={`Reorder ${label}`}
+      data-grip={gripKey(list, index)}
+      aria-label={`Reorder ${rowLabel(list, index)}`}
+      aria-haspopup="dialog"
       aria-describedby={gripHintId}
-      onpointerdown={(event) => startDrag(event, move)}
-      onkeydown={(event) => gripKeydown(event, index, length, label, move)}
+      onpointerdown={(event) => startDrag(event, (from, to) => moveRow(list, from, to))}
+      onkeydown={(event) => gripKeydown(event, list, index)}
+      onclick={(event) => openMoveMenu(event, list, index)}
     >
       <Icon name={icon} />
     </button>
@@ -468,7 +520,7 @@
               {@const label = player.trim() || `player ${index + 1}`}
               <div class="row player-row" class:drag={dragMode} data-drag-item>
                 {#if dragMode}
-                  {@render grip(label, index, players.length, movePlayer)}
+                  {@render grip(PLAYER_LIST, index)}
                 {/if}
                 <span class="number" aria-hidden="true">{index + 1}</span>
                 <div class="field">
@@ -545,7 +597,7 @@
                      name field and from the member rows' own grips -->
                 <div class="team-bar">
                   {#if dragMode}
-                    {@render grip(teamLabel, teamIndex, teams.length, moveTeam, 'grip-horizontal')}
+                    {@render grip(TEAM_LIST, teamIndex, 'grip-horizontal')}
                   {:else}
                     <button
                       type="button"
@@ -596,9 +648,7 @@
                     {@const memberLabel = member.trim() || `member ${memberIndex + 1}`}
                     <li class="row member-row" class:drag={dragMode} data-drag-item>
                       {#if dragMode}
-                        {@render grip(memberLabel, memberIndex, team.members.length, (from, to) =>
-                          moveMember(teamIndex, from, to),
-                        )}
+                        {@render grip({ kind: 'members', team: teamIndex }, memberIndex)}
                       {/if}
                       <span class="number" aria-hidden="true">{memberIndex + 1}</span>
                       <div class="field">
@@ -683,7 +733,36 @@
       </div>
     </div>
   </form>
-  <p class="visually-hidden" id={gripHintId}>Drag, or use the up and down arrow keys.</p>
+  <p class="visually-hidden" id={gripHintId}>
+    Drag, use the up and down arrow keys, or press for move buttons.
+  </p>
+
+  <Modal bind:this={moveMenu} title={moving ? `Move ${rowLabel(moving.list, moving.index)}` : ''}>
+    {#if moving}
+      <p aria-live="polite">Position {moving.index + 1} of {movingLength}</p>
+    {/if}
+    {#snippet actions()}
+      <button
+        type="button"
+        class="btn move-btn"
+        disabled={!moving || moving.index === 0}
+        onclick={() => moveInMenu(-1)}
+      >
+        <Icon name="chevron-up" />
+        Move up
+      </button>
+      <button
+        type="button"
+        class="btn move-btn"
+        disabled={!moving || moving.index >= movingLength - 1}
+        onclick={() => moveInMenu(1)}
+      >
+        <Icon name="chevron-down" />
+        Move down
+      </button>
+      <button type="button" class="btn wide" data-autofocus onclick={closeMoveMenu}>Done</button>
+    {/snippet}
+  </Modal>
   <p class="visually-hidden" aria-live="polite">{announcement}</p>
 </section>
 
@@ -818,6 +897,12 @@
   .grip {
     touch-action: none;
     cursor: grab;
+  }
+  .move-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
   }
   .grip-slot {
     width: 44px;

@@ -512,6 +512,49 @@ describe('Reordering in Setup', () => {
     expect(inputs().map((i) => i.value)).toEqual(['Max', 'Jane', 'John']);
   });
 
+  it('opens Move up / Move down buttons when a grip is tapped', async () => {
+    render(Setup);
+    type(inputs()[0], 'John');
+    type(inputs()[1], 'Jane');
+    button('+ Add player').click();
+    flushSync();
+    type(inputs()[2], 'Max');
+
+    grip('John').click();
+    flushSync();
+    expect(dialog().open).toBe(true);
+    expect(dialog().querySelector('h2')?.textContent).toBe('Move John');
+    expect(dialog().textContent).toMatch(/Position 1 of 3/);
+    expect(button('Move up').disabled).toBe(true);
+
+    button('Move down').click();
+    flushSync();
+    button('Move down').click();
+    flushSync();
+    expect(inputs().map((i) => i.value)).toEqual(['Jane', 'Max', 'John']);
+    expect(dialog().textContent).toMatch(/Position 3 of 3/);
+    expect(button('Move down').disabled).toBe(true);
+
+    button('Done').click();
+    await new Promise((resolve) => setTimeout(resolve)); // focusGrip waits for the re-render
+    expect(dialog().open).toBe(false);
+    expect(document.activeElement).toBe(grip('John'));
+  });
+
+  it('does not open the move buttons when the press was a drag', () => {
+    render(Setup);
+    type(inputs()[0], 'John');
+    const handle = grip('John');
+    handle.dataset.dragged = 'true'; // what a drag leaves behind for the click that ends it
+    handle.click();
+    flushSync();
+    expect(dialog().open).toBe(false);
+
+    handle.click(); // the next tap is a tap again
+    flushSync();
+    expect(dialog().open).toBe(true);
+  });
+
   it('moves members only within their team, and teams with the active team following', async () => {
     render(Setup);
     button('Teams').click();
