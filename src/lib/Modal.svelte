@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import Icon from './Icon.svelte';
 
   let { title, children, actions }: { title: string; children?: Snippet; actions: Snippet } =
     $props();
@@ -20,7 +21,9 @@
 </script>
 
 <dialog bind:this={dialog} aria-labelledby={titleId}>
-  <button type="button" class="close" aria-label="Close" onclick={close}>✕</button>
+  <button type="button" class="close" aria-label="Close" onclick={close}>
+    <Icon name="x" />
+  </button>
   <h2 id={titleId}>{title}</h2>
   {#if children}
     <div class="body">{@render children()}</div>
@@ -65,6 +68,7 @@
     border: none;
     border-radius: 0.5rem;
     background: none;
+    color: var(--text-muted);
     cursor: pointer;
   }
   .actions {

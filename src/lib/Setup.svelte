@@ -312,7 +312,8 @@
               aria-label={`Remove ${name} from saved players`}
               onclick={() => removeSavedName(name)}
             >
-              <span class="truncate">{name}</span> <span aria-hidden="true">✕</span>
+              <span class="truncate">{name}</span>
+              <Icon name="x" size={16} />
             </button>
           {:else}
             {@const selected = usedNames.has(name)}
