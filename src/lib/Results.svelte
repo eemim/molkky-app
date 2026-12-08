@@ -78,8 +78,9 @@
     </ol>
 
     <div class="actions">
-      <button type="button" class="btn btn-primary wide" onclick={openRematchDialog}>Rematch</button
-      >
+      <button type="button" class="btn btn-primary wide" onclick={openRematchDialog}>
+        Rematch
+      </button>
       <button type="button" class="btn" onclick={undo}>Back to game</button>
       <button type="button" class="btn" onclick={reset}>New game</button>
     </div>

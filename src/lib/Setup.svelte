@@ -608,9 +608,9 @@
         {#if rematch}
           <button class="btn cancel" type="button" onclick={cancelEditTeams}>Cancel</button>
         {/if}
-        <button class="btn btn-primary start" type="submit"
-          >{rematch ? 'Play' : 'Start game'}</button
-        >
+        <button class="btn btn-primary start" type="submit">
+          {rematch ? 'Play' : 'Start game'}
+        </button>
       </div>
     </div>
   </form>
