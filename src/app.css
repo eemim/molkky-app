@@ -3,6 +3,7 @@
   --bg: #f4f1e8;
   --surface: #fffdf8;
   --surface-muted: #ebe6d8;
+  --surface-raised: #ffffff; /* an item lifted by dragging */
   --line: #d8d2c4; /* decorative dividers only */
   --border: #7d8371; /* control borders, 3:1+ on every surface */
   --text: #1f2b20;
@@ -26,6 +27,7 @@
   --shadow-card: 0 20px 50px rgb(55 45 25 / 12%);
   --shadow-sticky: 0 4px 12px rgb(55 45 25 / 10%);
   --shadow-raised: 0 1px 3px rgb(31 43 32 / 25%);
+  --shadow-lifted: 0 4px 8px rgb(31 43 32 / 18%), 0 16px 32px rgb(31 43 32 / 28%);
   --shadow-dialog: 0 1rem 3rem rgb(0 0 0 / 20%);
   --focus-glow: rgb(74 107 49 / 25%);
   --scrim: rgb(31 43 32 / 55%);
@@ -72,6 +74,7 @@
   --bg: #171a14;
   --surface: #21251d;
   --surface-muted: #2c3127;
+  --surface-raised: #343a2d; /* lighter, since a shadow barely shows on dark */
   --line: #3a4034;
   --border: #858d78;
   --text: #ece8dc;
@@ -85,6 +88,7 @@
   --shadow-card: 0 20px 50px rgb(0 0 0 / 45%);
   --shadow-sticky: 0 4px 12px rgb(0 0 0 / 40%);
   --shadow-raised: 0 1px 3px rgb(0 0 0 / 50%);
+  --shadow-lifted: 0 4px 8px rgb(0 0 0 / 50%), 0 16px 32px rgb(0 0 0 / 70%);
   --shadow-dialog: 0 1rem 3rem rgb(0 0 0 / 60%);
   --focus-glow: rgb(163 196 127 / 30%);
   --scrim: rgb(0 0 0 / 65%);
@@ -160,6 +164,36 @@ h1 {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* Drag-to-reorder (dragSort.ts sets data-drag). The lifted item gets a ring and a big shadow,
+   the rest of its list fades. The first two shadows are solid: they grow a row that has no
+   padding of its own by 4px, then draw the 2px ring around it. `scale` is separate from the
+   `transform` that dragSort.ts uses for the position. */
+[data-drag='lifted'] {
+  position: relative;
+  z-index: 1;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow:
+    0 0 0 4px var(--surface-raised),
+    0 0 0 6px var(--primary),
+    var(--shadow-lifted);
+  scale: 1.02;
+}
+[data-drag='aside'] {
+  opacity: 0.5;
+  transition:
+    transform 150ms ease,
+    opacity 150ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-drag='lifted'] {
+    scale: none;
+  }
+  [data-drag='aside'] {
+    transition: none;
+  }
 }
 
 /* Shared action button: Miss/Score, game controls, results actions, dialog actions. */

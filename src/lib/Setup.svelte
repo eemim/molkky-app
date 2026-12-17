@@ -358,11 +358,7 @@
 {/snippet}
 
 <!-- A list with one row has nothing to reorder: an empty slot keeps the names aligned -->
-{#snippet grip(
-  list: ReorderList,
-  index: number,
-  icon: 'grip-vertical' | 'grip-horizontal' = 'grip-vertical',
-)}
+{#snippet grip(list: ReorderList, index: number, size = 20)}
   {#if rowsOf(list).length < 2}
     <span class="grip-slot" aria-hidden="true"></span>
   {:else}
@@ -377,12 +373,12 @@
       onkeydown={(event) => gripKeydown(event, list, index)}
       onclick={(event) => openMoveMenu(event, list, index)}
     >
-      <Icon name={icon} />
+      <Icon name="grip-vertical" {size} />
     </button>
   {/if}
 {/snippet}
 
-<!-- Arrows mode: the up/down pair (two grid cells in the row or bar that renders it) -->
+<!-- Arrows mode: the up/down pair (two grid cells in the row that renders it) -->
 {#snippet arrows(list: ReorderList, index: number)}
   <button
     type="button"
@@ -597,17 +593,11 @@
               >
                 <legend class="visually-hidden">Team {teamIndex + 1}</legend>
 
-                <!-- Team-wide controls sit centred in a bar at the top of the card, apart from the
-                     name field and from the member rows' own grips -->
-                <div class="team-bar">
+                <!-- The card's header: team-wide controls, with a bigger grip than the members' -->
+                <div class="row team-row" class:drag={dragMode}>
                   {#if dragMode}
-                    {@render grip(TEAM_LIST, teamIndex, 'grip-horizontal')}
-                  {:else}
-                    {@render arrows(TEAM_LIST, teamIndex)}
+                    {@render grip(TEAM_LIST, teamIndex, 28)}
                   {/if}
-                </div>
-
-                <div class="row team-row">
                   <input
                     type="text"
                     enterkeyhint="done"
@@ -619,6 +609,9 @@
                     aria-invalid={missing(team.name)}
                     aria-describedby={missing(team.name) ? errorId : undefined}
                   />
+                  {#if !dragMode}
+                    {@render arrows(TEAM_LIST, teamIndex)}
+                  {/if}
                   <button
                     type="button"
                     class="icon-button"
@@ -667,7 +660,7 @@
                 </ol>
 
                 <button
-                  class="add"
+                  class="add add-member"
                   type="button"
                   onclick={() => addMember(teamIndex)}
                   disabled={team.members.length >= MAX_TEAM_SIZE}
@@ -854,8 +847,17 @@
   .member-row {
     grid-template-columns: 2ch 1fr auto auto auto;
   }
+  /* The team card's header, with a divider between it and the members */
   .team-row {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: 1fr auto auto auto;
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--line);
+  }
+  .team-row.drag {
+    grid-template-columns: 44px 1fr auto;
+  }
+  .team-row .grip {
+    color: var(--text);
   }
   /* Drag mode: grip, number, name, remove */
   .player-row.drag,
@@ -876,37 +878,41 @@
   .grip-slot {
     width: 44px;
   }
-  .team-bar {
-    display: flex;
-    justify-content: center;
-    gap: var(--space-2);
-    min-height: 44px;
-    margin-top: calc(-1 * var(--space-2)); /* the bar is a handle: tuck it into the top padding */
-  }
   .number {
     color: var(--text-muted);
     text-align: right;
   }
+  /* Soft fill with a line at the bottom. The line is what meets the 3:1 contrast rule. */
   input {
     width: 100%;
     min-width: 0;
     min-height: 44px;
     padding: var(--space-2) var(--space-3);
-    border: 2px solid var(--border);
-    border-radius: var(--radius-sm);
+    border: none;
+    border-bottom: 1px solid var(--border);
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
     outline: none;
-    background: var(--surface);
+    background: var(--surface-muted);
   }
   input::placeholder {
     font-style: italic;
     color: var(--text-muted);
   }
-  input:focus {
-    border-color: var(--primary);
-    box-shadow: 0 0 0 3px var(--focus-glow);
+  /* The inset shadow makes the line 2px thick without moving anything. A missing name stays
+     red while focused, since Start puts the focus on the first gap. */
+  input:focus,
+  input[aria-invalid='true'] {
+    --field-line: var(--primary);
+    border-color: var(--field-line);
+    box-shadow: inset 0 -1px 0 var(--field-line);
   }
   input[aria-invalid='true'] {
-    border-color: var(--danger);
+    --field-line: var(--danger);
+  }
+  input:focus {
+    box-shadow:
+      inset 0 -1px 0 var(--field-line),
+      0 0 0 3px var(--focus-glow);
   }
   .error {
     margin: 0;
@@ -915,12 +921,21 @@
     color: var(--danger);
   }
   .team-name {
+    font-size: 1.1rem;
     font-weight: 700;
   }
   /* Same "active" look as the game screen cards */
   .team.active {
     border-color: var(--primary);
     background: var(--success-bg);
+  }
+  /* The usual field fill is as light as the green, so it would disappear on it */
+  .team.active input {
+    background: var(--surface);
+  }
+  /* A member lifted out of the green has its own raised background: back to the usual fill */
+  .team.active .member-row:global([data-drag='lifted']) input {
+    background: var(--surface-muted);
   }
   .field {
     position: relative;
@@ -939,7 +954,7 @@
     height: 100%;
     padding: 0;
     border: none;
-    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    border-radius: 0 var(--radius-sm) 0 0;
     background: none;
     color: var(--text-muted);
   }
@@ -1049,6 +1064,17 @@
     padding: var(--space-3);
     border: 2px solid var(--line);
     border-radius: var(--radius-md);
+    background: var(--surface);
+  }
+  /* Lifted by dragging (see app.css): a card has its own padding and border, so the border is
+     the ring. An active team keeps its green. */
+  .team:global([data-drag='lifted']) {
+    border-color: var(--primary);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lifted);
+  }
+  .team:not(.active):global([data-drag='lifted']) {
+    background: var(--surface-raised);
   }
   .members {
     list-style: none;
@@ -1095,6 +1121,14 @@
   .add:active:not(:disabled) {
     background: var(--success-bg);
     transform: scale(0.98);
+  }
+  /* Inside a card a text button is enough; the outlined ones add players and teams */
+  .add-member {
+    border-color: transparent;
+    background: none;
+  }
+  .add-member:active:not(:disabled) {
+    background: var(--surface-muted);
   }
   @media (prefers-reduced-motion: reduce) {
     .add {

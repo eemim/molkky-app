@@ -332,7 +332,7 @@ describe('Saved players', () => {
     type(inputs()[2], 'Red');
 
     expect(targetLine()).toMatch(/Adding to:\s*Team 1/);
-    tap(teamBoxes()[1].querySelector<HTMLElement>('.team-bar')!);
+    tap(teamBoxes()[1].querySelector<HTMLElement>('.team-row')!);
     expect(teamBoxes()[1].classList.contains('active')).toBe(true);
     expect(teamBoxes()[0].classList.contains('active')).toBe(false);
     expect(targetLine()).toMatch(/Adding to:\s*Red/);
@@ -466,15 +466,14 @@ describe('Reordering in Setup', () => {
     expect(document.querySelector('[aria-label="Move player 1 down"]')).toBeTruthy();
   });
 
-  it('puts the team controls in the bar at the top of each team card', () => {
+  it('puts the team controls in the header row of each team card', () => {
     render(Setup);
     button('Teams').click();
     flushSync();
-    const bars = () => [...document.querySelectorAll('.team-bar')];
-    expect(bars().map((b) => b.querySelector('[data-grip]')?.getAttribute('aria-label'))).toEqual([
-      'Reorder team 1',
-      'Reorder team 2',
-    ]);
+    const headers = () => [...document.querySelectorAll('.team-row')];
+    expect(
+      headers().map((b) => b.querySelector('[data-grip]')?.getAttribute('aria-label')),
+    ).toEqual(['Reorder team 1', 'Reorder team 2']);
     // One member: nothing to reorder, so no member grip
     expect(document.querySelector('.members [data-grip]')).toBeNull();
     unmount(component!);
@@ -483,8 +482,8 @@ describe('Reordering in Setup', () => {
     render(Setup);
     button('Teams').click();
     flushSync();
-    expect(bars()[0].querySelector('[aria-label="Move team 1 down"]')).toBeTruthy();
-    expect(bars()[1].querySelector('[aria-label="Move team 2 up"]')).toBeTruthy();
+    expect(headers()[0].querySelector('[aria-label="Move team 1 down"]')).toBeTruthy();
+    expect(headers()[1].querySelector('[aria-label="Move team 2 up"]')).toBeTruthy();
   });
 
   it('moves a player with the arrow keys on its grip and keeps the focus on it', async () => {
@@ -563,6 +562,27 @@ describe('Reordering in Setup', () => {
     tap(handle);
     expect(dialog().open).toBe(true);
     expect(dialog().querySelector('h2')?.textContent).toBe('Move John');
+  });
+
+  it('marks the dragged row and its siblings only while dragging', () => {
+    render(Setup);
+    const handle = grip('player 1');
+    const marks = () =>
+      [...document.querySelectorAll<HTMLElement>('[data-drag-item]')].map((el) => el.dataset.drag);
+
+    pointer(handle, 'pointerdown', 100);
+    pointer(handle, 'pointermove', 103); // still a tap
+    expect(marks()).toEqual([undefined, undefined]);
+    pointer(handle, 'pointermove', 130);
+    expect(marks()).toEqual(['lifted', 'aside']);
+    pointer(handle, 'pointerup', 130);
+    expect(marks()).toEqual([undefined, undefined]);
+
+    pointer(handle, 'pointerdown', 100);
+    pointer(handle, 'pointermove', 130);
+    expect(marks()).toEqual(['lifted', 'aside']);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(marks()).toEqual([undefined, undefined]);
   });
 
   it('opens the move buttons for a team grip without changing the active team', () => {

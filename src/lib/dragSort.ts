@@ -4,6 +4,9 @@
 // Markup: every reorderable item carries `data-drag-item` and they are siblings in one parent
 // (other children, like an "Add" button, are ignored). The handle calls `startDrag` from
 // `onpointerdown` and needs `touch-action: none`, so the browser does not scroll instead.
+//
+// Looks: while dragging, the item has `data-drag="lifted"` and its siblings `data-drag="aside"`
+// (styled in app.css). Only the positions are set from here.
 
 // Where the dragged item lands. Moving down, it passes an item once its bottom edge is below
 // that item's middle; moving up, once its top edge is above it. (Comparing middles instead
@@ -72,24 +75,18 @@ export function startDrag(event: PointerEvent, onDrop: (from: number, to: number
   const minDy = rects[0].top - own.top;
   const maxDy = rects[rects.length - 1].bottom - own.bottom;
 
-  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-  for (const el of items) {
-    if (el !== item && !reduceMotion) el.style.transition = 'transform 150ms ease';
-  }
-  // A see-through item gets the card colour while lifted; one with its own (an active team's
-  // tint) keeps it
-  const seeThrough = getComputedStyle(item).backgroundColor === 'rgba(0, 0, 0, 0)';
-  Object.assign(item.style, {
-    position: 'relative',
-    zIndex: '1',
-    background: seeThrough ? 'var(--surface)' : '',
-    boxShadow: 'var(--shadow-raised)',
-    borderRadius: 'var(--radius-sm)',
-  });
-
   let pointerY = startY;
   let to = from;
   let frame = 0;
+  let lifted = false;
+
+  // Only once the press moves, so tapping a grip (the move menu) does not flash the drag look
+  function lift() {
+    lifted = true;
+    handle.dataset.dragged = 'true';
+    for (const el of items) el.dataset.drag = el === item ? 'lifted' : 'aside';
+    frame = requestAnimationFrame(update);
+  }
 
   function update() {
     // The sticky saved card covers the top of the screen; scroll before reaching under it
@@ -110,7 +107,7 @@ export function startDrag(event: PointerEvent, onDrop: (from: number, to: number
 
   function onMove(e: PointerEvent) {
     pointerY = e.clientY;
-    if (Math.abs(pointerY - startY) > TAP_SLOP) handle.dataset.dragged = 'true';
+    if (!lifted && Math.abs(pointerY - startY) > TAP_SLOP) lift();
   }
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Escape') finish(false);
@@ -123,16 +120,9 @@ export function startDrag(event: PointerEvent, onDrop: (from: number, to: number
     handle.removeEventListener('pointercancel', onCancel);
     window.removeEventListener('keydown', onKey);
     for (const el of items) {
-      el.style.transition = '';
+      delete el.dataset.drag;
       el.style.transform = '';
     }
-    Object.assign(item.style, {
-      position: '',
-      zIndex: '',
-      background: '',
-      boxShadow: '',
-      borderRadius: '',
-    });
     if (commit && to !== from) onDrop(from, to);
   }
   const onUp = () => finish(true);
@@ -142,5 +132,4 @@ export function startDrag(event: PointerEvent, onDrop: (from: number, to: number
   handle.addEventListener('pointerup', onUp);
   handle.addEventListener('pointercancel', onCancel);
   window.addEventListener('keydown', onKey);
-  frame = requestAnimationFrame(update);
 }
