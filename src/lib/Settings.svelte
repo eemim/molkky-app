@@ -180,10 +180,15 @@
     float: left; /* keeps the legend inside the box instead of on its border */
     padding: 0;
   }
+  /* One joined track with the choices inside, like the mode picker in Setup */
   .segments {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-2);
+    gap: var(--space-1);
+    padding: var(--space-1);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-muted);
   }
   .segments.two {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -192,19 +197,21 @@
     display: grid;
     place-items: center;
     min-height: 44px;
-    border: 2px solid var(--border);
-    border-radius: 999px;
-    background: var(--surface);
+    border: 2px solid transparent;
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
     font-weight: 600;
     cursor: pointer;
     transition:
       background-color 120ms ease,
       border-color 120ms ease;
   }
+  /* The olive border marks the choice in both themes: the fills alone are too close to tell apart */
   .segment.on {
     border-color: var(--primary);
-    background: var(--success-bg);
+    background: var(--surface);
     color: var(--primary);
+    box-shadow: var(--shadow-raised);
   }
   .segment:has(input:focus-visible) {
     outline: 3px solid var(--primary);

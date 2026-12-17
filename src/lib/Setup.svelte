@@ -806,14 +806,16 @@
   .tabs button {
     min-height: 44px;
     padding: var(--space-2);
-    border: none;
+    border: 2px solid transparent;
     border-radius: var(--radius-sm);
     background: none;
     color: var(--text-muted);
   }
+  /* Same look as the segmented toggles in Settings */
   .tabs button.active {
+    border-color: var(--primary);
     background: var(--surface);
-    color: var(--text);
+    color: var(--primary);
     font-weight: 700;
     box-shadow: var(--shadow-raised);
   }
