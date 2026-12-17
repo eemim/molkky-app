@@ -1124,6 +1124,7 @@
   }
   /* Inside a card a text button is enough; the outlined ones add players and teams */
   .add-member {
+    justify-self: center; /* only as wide as its text: the space beside it selects the team */
     border-color: transparent;
     background: none;
   }
