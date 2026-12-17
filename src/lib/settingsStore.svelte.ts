@@ -1,20 +1,21 @@
 // App settings, separate from the game and saved names. Stored as
-// { theme, numberPad, keepAwake } under STORAGE_KEY. The inline script in index.html reads the
+// { theme, numberPad, keepAwake, reorder } under STORAGE_KEY. The inline script in index.html reads the
 // same keys to apply the theme before the app loads (no light flash), so keep the two in sync
 // if the format changes.
 
-export const STORAGE_KEY = 'molkky-settings-v2';
-// v1 was { darkMode }. Its choice is carried over once, then the key is removed.
-export const OLD_STORAGE_KEY = 'molkky-settings-v1';
+export const STORAGE_KEY = 'molkky-settings-v3';
 
 // theme: 'system' follows the phone's light/dark setting.
 // numberPad: enter points on a 1-12 pad instead of tapping pins.
 // keepAwake: keep the screen on while a game is in progress.
+// reorder: how Setup reorders players and teams, a drag handle or up/down arrow buttons.
 export const THEMES = ['system', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
-export type Settings = { theme: Theme; numberPad: boolean; keepAwake: boolean };
+export const REORDERS = ['drag', 'arrows'] as const;
+export type Reorder = (typeof REORDERS)[number];
+export type Settings = { theme: Theme; numberPad: boolean; keepAwake: boolean; reorder: Reorder };
 
-const DEFAULTS: Settings = { theme: 'system', numberPad: false, keepAwake: true };
+const DEFAULTS: Settings = { theme: 'system', numberPad: false, keepAwake: true, reorder: 'drag' };
 
 // Page and browser-bar colours (match --bg in app.css for each theme)
 const THEME_COLOR = { light: '#f4f1e8', dark: '#171a14' };
@@ -30,21 +31,15 @@ function hasExactKeys(value: Record<string, unknown>, keys: string[]): boolean {
   return own.length === keys.length && keys.every((k) => own.includes(k));
 }
 
-// Strict: exactly { theme, numberPad: boolean, keepAwake: boolean }, nothing else.
+// Strict: exactly { theme, numberPad: boolean, keepAwake: boolean, reorder }, nothing else.
 export function isValidSettings(value: unknown): value is Settings {
   return (
     isPlainObject(value) &&
-    hasExactKeys(value, ['theme', 'numberPad', 'keepAwake']) &&
+    hasExactKeys(value, ['theme', 'numberPad', 'keepAwake', 'reorder']) &&
     THEMES.includes(value.theme as Theme) &&
     typeof value.numberPad === 'boolean' &&
-    typeof value.keepAwake === 'boolean'
-  );
-}
-
-// The v1 format: exactly { darkMode: boolean }.
-function isValidOldSettings(value: unknown): value is { darkMode: boolean } {
-  return (
-    isPlainObject(value) && hasExactKeys(value, ['darkMode']) && typeof value.darkMode === 'boolean'
+    typeof value.keepAwake === 'boolean' &&
+    REORDERS.includes(value.reorder as Reorder)
   );
 }
 
@@ -82,28 +77,11 @@ export function loadSettings() {
     if (raw) {
       const stored: unknown = JSON.parse(raw);
       if (isValidSettings(stored)) Object.assign(settings, stored);
-    } else {
-      migrateV1();
     }
   } catch {
     // Corrupt value: ignore it, the next save overwrites it
   }
   applyTheme();
-}
-
-// No v2 save yet: carry over v1 (if valid), save as v2, drop v1. v1 had no "follow the
-// phone" option, so dark stays dark and light (also the old default) becomes 'system'.
-function migrateV1() {
-  const raw = localStorage.getItem(OLD_STORAGE_KEY);
-  if (raw === null) return;
-  try {
-    const old: unknown = JSON.parse(raw);
-    if (isValidOldSettings(old) && old.darkMode) settings.theme = 'dark';
-  } catch {
-    // Corrupt v1 value: defaults
-  }
-  save();
-  localStorage.removeItem(OLD_STORAGE_KEY);
 }
 
 export function setTheme(theme: Theme) {
@@ -119,6 +97,11 @@ export function setNumberPad(on: boolean) {
 
 export function setKeepAwake(on: boolean) {
   settings.keepAwake = on;
+  save();
+}
+
+export function setReorder(reorder: Reorder) {
+  settings.reorder = reorder;
   save();
 }
 

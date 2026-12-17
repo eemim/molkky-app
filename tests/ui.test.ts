@@ -9,7 +9,7 @@ import { ordinal } from '../src/lib/PlaceBadge.svelte';
 import { reset, start, view, throwPins, showResults } from '../src/lib/gameStore.svelte';
 import { loadSavedNames, saveName, savedNames } from '../src/lib/namesStore.svelte';
 import { MAX_SAVED_NAMES } from '../src/lib/names';
-import { loadSettings, setNumberPad } from '../src/lib/settingsStore.svelte';
+import { loadSettings, setNumberPad, setReorder } from '../src/lib/settingsStore.svelte';
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -193,6 +193,7 @@ describe('Saved players', () => {
   const teamBoxes = () => [...document.querySelectorAll<HTMLFieldSetElement>('fieldset.team')];
   const memberValues = (team: number) =>
     [...teamBoxes()[team].querySelectorAll<HTMLInputElement>('.members input')].map((i) => i.value);
+  const targetLine = () => document.querySelector('.target')?.textContent;
 
   it('shows no saved list until a name is starred, then offers it as a chip', () => {
     render(Setup);
@@ -316,7 +317,7 @@ describe('Saved players', () => {
     teamBoxes()[1].click();
     flushSync();
     expect(teamBoxes()[1].classList.contains('active')).toBe(true);
-    expect(document.querySelector('.pill.on')?.textContent).toMatch(/Team 2/);
+    expect(targetLine()).toMatch(/Adding to:\s*Team 2/);
     tap(chip('Jane'));
     tap(chip('Max'));
 
@@ -324,26 +325,24 @@ describe('Saved players', () => {
     expect(memberValues(1)).toEqual(['Jane', 'Max']);
   });
 
-  it('picks the target team from the pills in the saved card', () => {
+  it('picks the target team by tapping its card, named in the saved card', () => {
     for (const name of ['Jane', 'John']) saveName(name);
     render(Setup);
     tap(button('Teams'));
     type(inputs()[2], 'Red');
 
-    const radios = () => [...document.querySelectorAll<HTMLInputElement>('.picker input')];
-    expect(radios().map((r) => r.checked)).toEqual([true, false]);
-    expect(document.querySelector('.picker')?.textContent).toMatch(/Team 1.*Red/s);
-
-    tap(radios()[1]);
-    expect(radios().map((r) => r.checked)).toEqual([false, true]);
+    expect(targetLine()).toMatch(/Adding to:\s*Team 1/);
+    tap(teamBoxes()[1].querySelector<HTMLElement>('.team-bar')!);
     expect(teamBoxes()[1].classList.contains('active')).toBe(true);
+    expect(teamBoxes()[0].classList.contains('active')).toBe(false);
+    expect(targetLine()).toMatch(/Adding to:\s*Red/);
 
     tap(chip('John'));
     expect(memberValues(1)).toEqual(['John']);
 
-    // Edit mode is for removing saved names, so the team picker steps aside
+    // Edit mode is for removing saved names, so the "Adding to" line steps aside
     tap(button('Edit'));
-    expect(document.querySelector('.picker')).toBeNull();
+    expect(document.querySelector('.target')).toBeNull();
   });
 
   it('selects a team box on a tap, not when a touch starts (it may be a scroll)', () => {
@@ -367,6 +366,7 @@ describe('Saved players', () => {
   });
 
   it('keeps the same team active when the teams are reordered or removed', () => {
+    setReorder('arrows');
     render(Setup);
     tap(button('Teams'));
     type(inputs()[2], 'Blue');
@@ -428,6 +428,178 @@ describe('Saved players', () => {
 
     expect(view.state?.players.map((p) => p.name)).toEqual(['John', 'Jane']);
     expect(savedNames.list).toEqual(['John', 'Jane', 'Max']);
+  });
+});
+
+describe('Reordering in Setup', () => {
+  const type = (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  const tap = (el: HTMLElement) => {
+    el.click();
+    flushSync();
+  };
+  const grips = () => [...document.querySelectorAll<HTMLButtonElement>('[data-grip]')];
+  const grip = (name: string) =>
+    document.querySelector<HTMLButtonElement>(`[aria-label="Reorder ${name}"]`)!;
+  const press = async (el: HTMLElement, key: string) => {
+    el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    flushSync();
+    await tick();
+  };
+  const teamBoxes = () => [...document.querySelectorAll<HTMLFieldSetElement>('fieldset.team')];
+  const memberValues = (team: number) =>
+    [...teamBoxes()[team].querySelectorAll<HTMLInputElement>('.members input')].map((i) => i.value);
+  const announced = () => document.querySelector('[aria-live="polite"]')?.textContent;
+
+  it('shows grips in Drag mode (the default) and arrow buttons in Arrows mode', () => {
+    render(Setup);
+    expect(grips()).toHaveLength(2);
+    expect(document.querySelector('[aria-label="Move player 1 down"]')).toBeNull();
+    unmount(component!);
+
+    setReorder('arrows');
+    render(Setup);
+    expect(grips()).toHaveLength(0);
+    expect(document.querySelector('[aria-label="Move player 1 down"]')).toBeTruthy();
+  });
+
+  it('puts the team controls in the bar at the top of each team card', () => {
+    render(Setup);
+    button('Teams').click();
+    flushSync();
+    const bars = () => [...document.querySelectorAll('.team-bar')];
+    expect(bars().map((b) => b.querySelector('[data-grip]')?.getAttribute('aria-label'))).toEqual([
+      'Reorder team 1',
+      'Reorder team 2',
+    ]);
+    // One member: nothing to reorder, so no member grip
+    expect(document.querySelector('.members [data-grip]')).toBeNull();
+    unmount(component!);
+
+    setReorder('arrows');
+    render(Setup);
+    button('Teams').click();
+    flushSync();
+    expect(bars()[0].querySelector('[aria-label="Move team 1 down"]')).toBeTruthy();
+    expect(bars()[1].querySelector('[aria-label="Move team 2 up"]')).toBeTruthy();
+  });
+
+  it('moves a player with the arrow keys on its grip and keeps the focus on it', async () => {
+    render(Setup);
+    type(inputs()[0], 'John');
+    type(inputs()[1], 'Jane');
+    button('+ Add player').click();
+    flushSync();
+    type(inputs()[2], 'Max');
+
+    grip('John').focus();
+    await press(grip('John'), 'ArrowDown');
+    expect(inputs().map((i) => i.value)).toEqual(['Jane', 'John', 'Max']);
+    expect(document.activeElement).toBe(grip('John'));
+    expect(announced()).toBe('John moved to position 2 of 3');
+
+    await press(grip('John'), 'ArrowDown');
+    await press(grip('John'), 'ArrowDown'); // already last: stays
+    expect(inputs().map((i) => i.value)).toEqual(['Jane', 'Max', 'John']);
+
+    await press(grip('Max'), 'ArrowUp');
+    expect(inputs().map((i) => i.value)).toEqual(['Max', 'Jane', 'John']);
+  });
+
+  it('opens Move up / Move down buttons when a grip is tapped', async () => {
+    render(Setup);
+    type(inputs()[0], 'John');
+    type(inputs()[1], 'Jane');
+    button('+ Add player').click();
+    flushSync();
+    type(inputs()[2], 'Max');
+
+    grip('John').click();
+    flushSync();
+    expect(dialog().open).toBe(true);
+    expect(dialog().querySelector('h2')?.textContent).toBe('Move John');
+    expect(dialog().textContent).toMatch(/Position 1 of 3/);
+    expect(button('Move up').disabled).toBe(true);
+
+    button('Move down').click();
+    flushSync();
+    button('Move down').click();
+    flushSync();
+    expect(inputs().map((i) => i.value)).toEqual(['Jane', 'Max', 'John']);
+    expect(dialog().textContent).toMatch(/Position 3 of 3/);
+    expect(button('Move down').disabled).toBe(true);
+
+    button('Done').click();
+    await new Promise((resolve) => setTimeout(resolve)); // focusGrip waits for the re-render
+    expect(dialog().open).toBe(false);
+    expect(document.activeElement).toBe(grip('John'));
+  });
+
+  // jsdom has no layout, so a drag cannot actually move a row here; these check the press
+  const pointer = (el: HTMLElement, type: string, clientY: number) => {
+    el.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientY }));
+    flushSync();
+  };
+
+  it('opens the move buttons for a still press, not for a drag', () => {
+    render(Setup);
+    type(inputs()[0], 'John');
+    const handle = grip('John');
+
+    // The finger moves past the tap slop: a drag, and the click that ends it is ignored
+    pointer(handle, 'pointerdown', 100);
+    pointer(handle, 'pointermove', 130);
+    pointer(handle, 'pointerup', 130);
+    tap(handle);
+    expect(dialog().open).toBe(false);
+
+    // A press that stays put is a tap
+    pointer(handle, 'pointerdown', 100);
+    pointer(handle, 'pointermove', 103);
+    pointer(handle, 'pointerup', 103);
+    tap(handle);
+    expect(dialog().open).toBe(true);
+    expect(dialog().querySelector('h2')?.textContent).toBe('Move John');
+  });
+
+  it('opens the move buttons for a team grip without changing the active team', () => {
+    render(Setup);
+    tap(button('Teams'));
+    tap(grip('team 2'));
+    expect(dialog().open).toBe(true);
+    expect(dialog().querySelector('h2')?.textContent).toBe('Move team 2');
+    expect(teamBoxes()[0].classList.contains('active')).toBe(true);
+  });
+
+  it('moves members only within their team, and teams with the active team following', async () => {
+    render(Setup);
+    button('Teams').click();
+    flushSync();
+    type(inputs()[0], 'Red');
+    type(inputs()[2], 'Blue');
+    type(inputs()[1], 'John');
+    button('+ Add member').click();
+    flushSync();
+    type(teamBoxes()[0].querySelectorAll<HTMLInputElement>('.members input')[1], 'Max');
+
+    await press(grip('John'), 'ArrowDown');
+    expect(memberValues(0)).toEqual(['Max', 'John']);
+    await press(grip('John'), 'ArrowDown'); // last in Red: does not jump to Blue
+    expect(memberValues(0)).toEqual(['Max', 'John']);
+    expect(memberValues(1)).toEqual(['']);
+
+    // Red is active; moving Blue above it keeps Red active
+    expect(teamBoxes()[0].classList.contains('active')).toBe(true);
+    await press(grip('Blue'), 'ArrowUp');
+    expect(teamBoxes().map((t) => t.querySelector<HTMLInputElement>('.team-name')?.value)).toEqual([
+      'Blue',
+      'Red',
+    ]);
+    expect(teamBoxes()[1].classList.contains('active')).toBe(true);
+    expect(document.activeElement).toBe(grip('Blue'));
   });
 });
 

@@ -4,8 +4,11 @@
   import { MAX_TEAM_SIZE, validRoster } from './molkky';
   import { moveItem } from './list';
   import Icon from './Icon.svelte';
+  import Modal from './Modal.svelte';
   import { MAX_SAVED_NAMES, canSave } from './names';
   import { savedNames, forgetName, markPlayed, toggleSavedName } from './namesStore.svelte';
+  import { settings } from './settingsStore.svelte';
+  import { startDrag } from './dragSort';
 
   type Mode = 'individuals' | 'teams';
   type Team = { name: string; members: string[] };
@@ -153,7 +156,10 @@
         : 'Name the teams, then add their members in throwing order.',
   );
   const introId = `${errorId}-intro`;
-  const pickerId = `${errorId}-picker`;
+  const gripHintId = `${errorId}-grip-hint`;
+
+  // Drag mode: a grip handle on each row instead of the up/down arrow buttons
+  let dragMode = $derived(settings.reorder === 'drag');
 
   function selectMode(next: Mode) {
     mode = next;
@@ -193,8 +199,8 @@
     while (players.length < MIN_PLAYERS) players.push('');
   }
 
-  function movePlayer(index: number, step: number) {
-    players = moveItem(players, index, index + step);
+  function movePlayer(index: number, to: number) {
+    players = moveItem(players, index, to);
   }
 
   // A new team becomes the active one, since it is the one you are about to fill
@@ -203,7 +209,7 @@
     activeTeam = teams.length - 1;
   }
 
-  // The active team stays the same team when others are removed or moved
+  // The active team stays the same team when others are removed or moved (by any distance)
   function removeTeam(index: number) {
     teams.splice(index, 1);
     if (index < activeTeam) activeTeam -= 1;
@@ -211,12 +217,12 @@
     activeTeam = Math.min(activeTeam, teams.length - 1);
   }
 
-  function moveTeam(index: number, step: number) {
-    const to = index + step;
-    if (to < 0 || to >= teams.length) return;
+  function moveTeam(index: number, to: number) {
+    if (to < 0 || to >= teams.length || to === index) return;
     teams = moveItem(teams, index, to);
     if (activeTeam === index) activeTeam = to;
-    else if (activeTeam === to) activeTeam = index;
+    else if (index < activeTeam && to >= activeTeam) activeTeam -= 1;
+    else if (index > activeTeam && to <= activeTeam) activeTeam += 1;
   }
 
   function addMember(teamIndex: number) {
@@ -248,9 +254,88 @@
     if (members.length === 0) members.push('');
   }
 
-  function moveMember(teamIndex: number, memberIndex: number, step: number) {
+  function moveMember(teamIndex: number, memberIndex: number, to: number) {
     const team = teams[teamIndex];
-    team.members = moveItem(team.members, memberIndex, memberIndex + step);
+    team.members = moveItem(team.members, memberIndex, to);
+  }
+
+  // The three kinds of reorderable list. A grip, its keyboard moves and the move menu all
+  // work on one of these plus a position in it.
+  type ReorderList = { kind: 'players' } | { kind: 'teams' } | { kind: 'members'; team: number };
+  const PLAYER_LIST: ReorderList = { kind: 'players' };
+  const TEAM_LIST: ReorderList = { kind: 'teams' };
+  const membersOf = (team: number): ReorderList => ({ kind: 'members', team });
+
+  function rowsOf(list: ReorderList): string[] {
+    if (list.kind === 'players') return players;
+    if (list.kind === 'teams') return teams.map((team) => team.name);
+    return teams[list.team]?.members ?? [];
+  }
+
+  function rowLabel(list: ReorderList, index: number): string {
+    const word = list.kind === 'players' ? 'player' : list.kind === 'teams' ? 'team' : 'member';
+    return rowsOf(list)[index]?.trim() || `${word} ${index + 1}`;
+  }
+
+  function moveRow(list: ReorderList, from: number, to: number) {
+    if (list.kind === 'players') movePlayer(from, to);
+    else if (list.kind === 'teams') moveTeam(from, to);
+    else moveMember(list.team, from, to);
+  }
+
+  const gripKey = (list: ReorderList, index: number) =>
+    list.kind === 'members' ? `members-${list.team}-${index}` : `${list.kind}-${index}`;
+
+  // Rows are keyed by position, so after a move the same name sits under another grip
+  async function focusGrip(list: ReorderList, index: number) {
+    await tick();
+    form?.querySelector<HTMLElement>(`[data-grip="${gripKey(list, index)}"]`)?.focus();
+  }
+
+  // Read out after a keyboard move on a grip (the visual move says it for sighted users)
+  let announcement = $state('');
+
+  // Arrow keys on a grip move its row one place, and the focus follows the row
+  function gripKeydown(event: KeyboardEvent, list: ReorderList, index: number) {
+    const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    const length = rowsOf(list).length;
+    const to = index + step;
+    if (to < 0 || to >= length) return;
+    const label = rowLabel(list, index);
+    moveRow(list, index, to);
+    announcement = `${label} moved to position ${to + 1} of ${length}`;
+    focusGrip(list, to);
+  }
+
+  // Tapping a grip (or Enter/Space on it) opens a menu with Move up / Move down buttons: the
+  // single-tap alternative to dragging. A click that ends a drag is not a tap.
+  let moveMenu = $state<ReturnType<typeof Modal> | undefined>(undefined);
+  let moving = $state<{ list: ReorderList; index: number } | null>(null);
+  let movingLength = $derived(moving ? rowsOf(moving.list).length : 0);
+
+  function openMoveMenu(event: MouseEvent, list: ReorderList, index: number) {
+    const grip = event.currentTarget;
+    if (grip instanceof HTMLElement && grip.dataset.dragged) {
+      delete grip.dataset.dragged;
+      return;
+    }
+    moving = { list, index };
+    moveMenu?.open();
+  }
+
+  function moveInMenu(step: number) {
+    if (!moving) return;
+    const to = moving.index + step;
+    if (to < 0 || to >= movingLength) return;
+    moveRow(moving.list, moving.index, to);
+    moving.index = to;
+  }
+
+  function closeMoveMenu() {
+    moveMenu?.close();
+    if (moving) focusGrip(moving.list, moving.index);
   }
 </script>
 
@@ -272,6 +357,53 @@
   </button>
 {/snippet}
 
+<!-- A list with one row has nothing to reorder: an empty slot keeps the names aligned -->
+{#snippet grip(
+  list: ReorderList,
+  index: number,
+  icon: 'grip-vertical' | 'grip-horizontal' = 'grip-vertical',
+)}
+  {#if rowsOf(list).length < 2}
+    <span class="grip-slot" aria-hidden="true"></span>
+  {:else}
+    <button
+      type="button"
+      class="icon-button grip"
+      data-grip={gripKey(list, index)}
+      aria-label={`Reorder ${rowLabel(list, index)}`}
+      aria-haspopup="dialog"
+      aria-describedby={gripHintId}
+      onpointerdown={(event) => startDrag(event, (from, to) => moveRow(list, from, to))}
+      onkeydown={(event) => gripKeydown(event, list, index)}
+      onclick={(event) => openMoveMenu(event, list, index)}
+    >
+      <Icon name={icon} />
+    </button>
+  {/if}
+{/snippet}
+
+<!-- Arrows mode: the up/down pair (two grid cells in the row or bar that renders it) -->
+{#snippet arrows(list: ReorderList, index: number)}
+  <button
+    type="button"
+    class="icon-button"
+    onclick={() => moveRow(list, index, index - 1)}
+    disabled={index === 0}
+    aria-label={`Move ${rowLabel(list, index)} up`}
+  >
+    <Icon name="chevron-up" />
+  </button>
+  <button
+    type="button"
+    class="icon-button"
+    onclick={() => moveRow(list, index, index + 1)}
+    disabled={index === rowsOf(list).length - 1}
+    aria-label={`Move ${rowLabel(list, index)} down`}
+  >
+    <Icon name="chevron-down" />
+  </button>
+{/snippet}
+
 {#snippet savedBar()}
   {#if savedNames.list.length > 0}
     <div class="saved" class:sticky={savedSticky} bind:offsetHeight={savedHeight}>
@@ -282,26 +414,11 @@
         </button>
       </div>
       {#if mode === 'teams' && !managingNames}
-        <!-- Which team the chips add to. Native radios give arrow keys and announcements for free;
-             the labels are the 44px pills. Tapping a team box still selects it too. -->
-        <div class="picker" role="radiogroup" aria-labelledby={`${pickerId}-label`}>
-          <span class="picker-label" id={`${pickerId}-label`}>Add to:</span>
-          {#each teams as team, teamIndex (teamIndex)}
-            <label class="pill" class:on={teamIndex === activeTeam}>
-              <input
-                type="radio"
-                class="visually-hidden"
-                name={pickerId}
-                checked={teamIndex === activeTeam}
-                onchange={() => (activeTeam = teamIndex)}
-              />
-              {#if teamIndex === activeTeam}
-                <Icon name="check" size={16} />
-              {/if}
-              <span class="truncate">{team.name.trim() || `Team ${teamIndex + 1}`}</span>
-            </label>
-          {/each}
-        </div>
+        <!-- Which team the chips add to. Picked by tapping a team card. -->
+        <p class="target">
+          <span>Adding to:</span>
+          <strong class="truncate">{activeTeamLabel}</strong>
+        </p>
       {/if}
       <div class="chips">
         {#each visibleNames as name (name)}
@@ -312,7 +429,8 @@
               aria-label={`Remove ${name} from saved players`}
               onclick={() => removeSavedName(name)}
             >
-              <span class="truncate">{name}</span> <span aria-hidden="true">✕</span>
+              <span class="truncate">{name}</span>
+              <Icon name="x" size={16} />
             </button>
           {:else}
             {@const selected = usedNames.has(name)}
@@ -415,12 +533,17 @@
         <div class="group">
           <div class="list-heading">
             <span>Players: {players.length}</span>
-            <span class="order-label" aria-hidden="true">Order</span>
+            {#if !dragMode}
+              <span class="order-label" aria-hidden="true">Order</span>
+            {/if}
           </div>
 
           <div class="list">
             {#each players as player, index (index)}
-              <div class="row player-row">
+              <div class="row player-row" class:drag={dragMode} data-drag-item>
+                {#if dragMode}
+                  {@render grip(PLAYER_LIST, index)}
+                {/if}
                 <span class="number" aria-hidden="true">{index + 1}</span>
                 <div class="field">
                   <input
@@ -435,30 +558,15 @@
                   />
                   {@render star(player)}
                 </div>
-                <button
-                  type="button"
-                  class="icon-button"
-                  onclick={() => movePlayer(index, -1)}
-                  disabled={index === 0}
-                  aria-label={`Move ${player.trim() || `player ${index + 1}`} up`}
-                >
-                  <Icon name="chevron-up" />
-                </button>
-                <button
-                  type="button"
-                  class="icon-button"
-                  onclick={() => movePlayer(index, 1)}
-                  disabled={index === players.length - 1}
-                  aria-label={`Move ${player.trim() || `player ${index + 1}`} down`}
-                >
-                  <Icon name="chevron-down" />
-                </button>
+                {#if !dragMode}
+                  {@render arrows(PLAYER_LIST, index)}
+                {/if}
                 <button
                   type="button"
                   class="icon-button"
                   onclick={() => removePlayer(index)}
                   disabled={players.length <= MIN_PLAYERS && isBlank(player)}
-                  aria-label={`Remove ${player.trim() || `player ${index + 1}`}`}
+                  aria-label={`Remove ${rowLabel(PLAYER_LIST, index)}`}
                 >
                   <Icon name="trash" />
                 </button>
@@ -472,22 +580,32 @@
         <div class="group">
           <div class="list-heading in-teams">
             <span>Teams: {teams.length}</span>
-            <span class="order-label" aria-hidden="true">Order</span>
           </div>
 
           <div class="team-list">
             {#each teams as team, teamIndex (teamIndex)}
-              <!-- Tapping anywhere in a team makes it the target for saved-name chips. This is a
-                   pointer shortcut: keyboard and screen reader users have the "Add to" radios,
-                   and focusing a field in the team selects it too. -->
+              <!-- Tapping anywhere in a team that is not a control makes it the target for the
+                   saved-name chips. Focusing one of its fields selects it too, which is the
+                   keyboard path; the saved card names the target ("Adding to"). -->
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
               <fieldset
                 class="team"
                 class:active={teamIndex === activeTeam}
+                data-drag-item
                 onfocusin={() => (activeTeam = teamIndex)}
                 onclick={(event) => selectTeam(event, teamIndex)}
               >
                 <legend class="visually-hidden">Team {teamIndex + 1}</legend>
+
+                <!-- Team-wide controls sit centred in a bar at the top of the card, apart from the
+                     name field and from the member rows' own grips -->
+                <div class="team-bar">
+                  {#if dragMode}
+                    {@render grip(TEAM_LIST, teamIndex, 'grip-horizontal')}
+                  {:else}
+                    {@render arrows(TEAM_LIST, teamIndex)}
+                  {/if}
+                </div>
 
                 <div class="row team-row">
                   <input
@@ -504,27 +622,9 @@
                   <button
                     type="button"
                     class="icon-button"
-                    onclick={() => moveTeam(teamIndex, -1)}
-                    disabled={teamIndex === 0}
-                    aria-label={`Move ${team.name.trim() || `team ${teamIndex + 1}`} up`}
-                  >
-                    <Icon name="chevron-up" />
-                  </button>
-                  <button
-                    type="button"
-                    class="icon-button"
-                    onclick={() => moveTeam(teamIndex, 1)}
-                    disabled={teamIndex === teams.length - 1}
-                    aria-label={`Move ${team.name.trim() || `team ${teamIndex + 1}`} down`}
-                  >
-                    <Icon name="chevron-down" />
-                  </button>
-                  <button
-                    type="button"
-                    class="icon-button"
                     onclick={() => removeTeam(teamIndex)}
                     disabled={teams.length <= MIN_TEAMS && isEmptyTeam(team)}
-                    aria-label={`Remove ${team.name.trim() || `team ${teamIndex + 1}`}`}
+                    aria-label={`Remove ${rowLabel(TEAM_LIST, teamIndex)}`}
                   >
                     <Icon name="trash" />
                   </button>
@@ -532,7 +632,10 @@
 
                 <ol class="members">
                   {#each team.members as member, memberIndex (memberIndex)}
-                    <li class="row member-row">
+                    <li class="row member-row" class:drag={dragMode} data-drag-item>
+                      {#if dragMode}
+                        {@render grip(membersOf(teamIndex), memberIndex)}
+                      {/if}
                       <span class="number" aria-hidden="true">{memberIndex + 1}</span>
                       <div class="field">
                         <input
@@ -547,30 +650,15 @@
                         />
                         {@render star(member)}
                       </div>
-                      <button
-                        type="button"
-                        class="icon-button"
-                        onclick={() => moveMember(teamIndex, memberIndex, -1)}
-                        disabled={memberIndex === 0}
-                        aria-label={`Move ${member.trim() || `member ${memberIndex + 1}`} up`}
-                      >
-                        <Icon name="chevron-up" />
-                      </button>
-                      <button
-                        type="button"
-                        class="icon-button"
-                        onclick={() => moveMember(teamIndex, memberIndex, 1)}
-                        disabled={memberIndex === team.members.length - 1}
-                        aria-label={`Move ${member.trim() || `member ${memberIndex + 1}`} down`}
-                      >
-                        <Icon name="chevron-down" />
-                      </button>
+                      {#if !dragMode}
+                        {@render arrows(membersOf(teamIndex), memberIndex)}
+                      {/if}
                       <button
                         type="button"
                         class="icon-button"
                         onclick={() => removeMember(teamIndex, memberIndex)}
                         disabled={team.members.length <= 1 && isBlank(member)}
-                        aria-label={`Remove ${member.trim() || `member ${memberIndex + 1}`}`}
+                        aria-label={`Remove ${rowLabel(membersOf(teamIndex), memberIndex)}`}
                       >
                         <Icon name="trash" />
                       </button>
@@ -614,6 +702,37 @@
       </div>
     </div>
   </form>
+  <p class="visually-hidden" id={gripHintId}>
+    Drag, use the up and down arrow keys, or press for move buttons.
+  </p>
+
+  <Modal bind:this={moveMenu} title={moving ? `Move ${rowLabel(moving.list, moving.index)}` : ''}>
+    {#if moving}
+      <p aria-live="polite">Position {moving.index + 1} of {movingLength}</p>
+    {/if}
+    {#snippet actions()}
+      <button
+        type="button"
+        class="btn move-btn"
+        disabled={!moving || moving.index === 0}
+        onclick={() => moveInMenu(-1)}
+      >
+        <Icon name="chevron-up" />
+        Move up
+      </button>
+      <button
+        type="button"
+        class="btn move-btn"
+        disabled={!moving || moving.index >= movingLength - 1}
+        onclick={() => moveInMenu(1)}
+      >
+        <Icon name="chevron-down" />
+        Move down
+      </button>
+      <button type="button" class="btn wide" data-autofocus onclick={closeMoveMenu}>Done</button>
+    {/snippet}
+  </Modal>
+  <p class="visually-hidden" aria-live="polite">{announcement}</p>
 </section>
 
 <style>
@@ -731,14 +850,38 @@
     align-items: center;
     gap: var(--space-2);
   }
-  .player-row {
+  .player-row,
+  .member-row {
     grid-template-columns: 2ch 1fr auto auto auto;
   }
   .team-row {
-    grid-template-columns: 1fr auto auto auto;
+    grid-template-columns: 1fr auto;
   }
-  .member-row {
-    grid-template-columns: 2ch 1fr auto auto auto;
+  /* Drag mode: grip, number, name, remove */
+  .player-row.drag,
+  .member-row.drag {
+    grid-template-columns: 44px 2ch 1fr auto;
+  }
+  /* The grip takes the press itself, so the page does not scroll instead of dragging */
+  .grip {
+    touch-action: none;
+    cursor: grab;
+  }
+  .move-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+  }
+  .grip-slot {
+    width: 44px;
+  }
+  .team-bar {
+    display: flex;
+    justify-content: center;
+    gap: var(--space-2);
+    min-height: 44px;
+    margin-top: calc(-1 * var(--space-2)); /* the bar is a handle: tuck it into the top padding */
   }
   .number {
     color: var(--text-muted);
@@ -774,8 +917,10 @@
   .team-name {
     font-weight: 700;
   }
+  /* Same "active" look as the game screen cards */
   .team.active {
     border-color: var(--primary);
+    background: var(--success-bg);
   }
   .field {
     position: relative;
@@ -816,7 +961,7 @@
   .saved.sticky {
     position: sticky;
     top: var(--space-2);
-    z-index: 1;
+    z-index: 2; /* above a row lifted by dragging (z-index 1) */
     box-shadow: var(--shadow-sticky);
   }
   .saved-heading {
@@ -826,45 +971,16 @@
     gap: var(--space-2);
     font-weight: 600;
   }
-  .picker {
+  .target {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .picker-label {
+    align-items: baseline;
+    gap: var(--space-1);
+    min-width: 0;
+    margin: 0;
     color: var(--text-muted);
   }
-  /* Distinct from the name chips: a selected chip is solid green, the selected team is tinted */
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    max-width: var(--name-max);
-    min-height: 44px;
-    padding: 0 var(--space-3);
-    border: 2px solid var(--border);
-    border-radius: 999px;
-    background: var(--surface);
-    font-weight: 600;
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      border-color 120ms ease;
-  }
-  .pill.on {
-    border-color: var(--primary);
-    background: var(--success-bg);
+  .target strong {
     color: var(--primary);
-  }
-  .pill:has(input:focus-visible) {
-    outline: 3px solid var(--primary);
-    outline-offset: 2px;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .pill {
-      transition: none;
-    }
   }
   .manage {
     min-height: 44px;

@@ -2,17 +2,17 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Settings from '../src/lib/Settings.svelte';
 import {
-  OLD_STORAGE_KEY,
   STORAGE_KEY,
   isValidSettings,
   loadSettings,
   setKeepAwake,
   setNumberPad,
+  setReorder,
   setTheme,
   settings,
 } from '../src/lib/settingsStore.svelte';
 
-const DEFAULTS = { theme: 'system', numberPad: false, keepAwake: true };
+const DEFAULTS = { theme: 'system', numberPad: false, keepAwake: true, reorder: 'drag' };
 const theme = () => document.documentElement.dataset.theme;
 const stored = () => JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
 
@@ -22,9 +22,13 @@ beforeEach(() => {
 });
 
 describe('isValidSettings', () => {
-  it('accepts exactly { theme, numberPad, keepAwake }', () => {
+  it('accepts exactly { theme, numberPad, keepAwake, reorder }', () => {
     for (const t of ['system', 'light', 'dark']) {
-      expect(isValidSettings({ theme: t, numberPad: false, keepAwake: true })).toBe(true);
+      for (const reorder of ['drag', 'arrows']) {
+        expect(isValidSettings({ theme: t, numberPad: false, keepAwake: true, reorder })).toBe(
+          true,
+        );
+      }
     }
   });
 
@@ -42,7 +46,9 @@ describe('isValidSettings', () => {
       { theme: 'dark', numberPad: 'yes', keepAwake: true },
       { theme: 'dark', numberPad: false, keepAwake: 1 },
       { theme: 'dark', numberPad: false },
-      { theme: 'dark', numberPad: false, keepAwake: true, extra: 1 },
+      { theme: 'dark', numberPad: false, keepAwake: true },
+      { theme: 'dark', numberPad: false, keepAwake: true, reorder: 'swipe' },
+      { theme: 'dark', numberPad: false, keepAwake: true, reorder: 'drag', extra: 1 },
     ]) {
       expect(isValidSettings(bad)).toBe(false);
     }
@@ -66,67 +72,35 @@ describe('Settings store', () => {
   });
 
   it('loads saved settings', () => {
-    const saved = { theme: 'dark', numberPad: true, keepAwake: false };
+    const saved = { theme: 'dark', numberPad: true, keepAwake: false, reorder: 'arrows' };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
     loadSettings();
     expect(settings).toEqual(saved);
     expect(theme()).toBe('dark');
   });
 
-  it('saves the number pad and keep awake choices', () => {
+  it('saves the number pad, keep awake and reorder choices', () => {
     setNumberPad(true);
     setKeepAwake(false);
-    expect(stored()).toEqual({ ...DEFAULTS, numberPad: true, keepAwake: false });
+    setReorder('arrows');
+    expect(stored()).toEqual({ ...DEFAULTS, numberPad: true, keepAwake: false, reorder: 'arrows' });
     loadSettings();
     expect(settings.numberPad).toBe(true);
     expect(settings.keepAwake).toBe(false);
+    expect(settings.reorder).toBe('arrows');
   });
 
   it('falls back to the defaults on a bad or corrupt value, without throwing', () => {
     for (const raw of [
       '{not json',
       '"dark"',
-      '{"theme":"blue","numberPad":false,"keepAwake":true}',
+      '{"theme":"blue","numberPad":false,"keepAwake":true,"reorder":"drag"}',
+      '{"theme":"dark","numberPad":false,"keepAwake":true}',
     ]) {
       localStorage.setItem(STORAGE_KEY, raw);
       expect(() => loadSettings()).not.toThrow();
       expect(settings).toEqual(DEFAULTS);
       expect(theme()).toBeUndefined();
-    }
-  });
-
-  it('turns v1 dark mode into the dark theme, saves v2 and removes v1', () => {
-    localStorage.setItem(OLD_STORAGE_KEY, JSON.stringify({ darkMode: true }));
-    loadSettings();
-    expect(settings).toEqual({ ...DEFAULTS, theme: 'dark' });
-    expect(theme()).toBe('dark');
-    expect(stored()).toEqual({ ...DEFAULTS, theme: 'dark' });
-    expect(localStorage.getItem(OLD_STORAGE_KEY)).toBeNull();
-  });
-
-  it('turns v1 light mode into the system theme', () => {
-    localStorage.setItem(OLD_STORAGE_KEY, JSON.stringify({ darkMode: false }));
-    loadSettings();
-    expect(settings).toEqual(DEFAULTS);
-  });
-
-  it('ignores v1 once a v2 save exists', () => {
-    localStorage.setItem(OLD_STORAGE_KEY, JSON.stringify({ darkMode: true }));
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ theme: 'light', numberPad: true, keepAwake: true }),
-    );
-    loadSettings();
-    expect(settings).toEqual({ theme: 'light', numberPad: true, keepAwake: true });
-  });
-
-  it('gives the defaults for a bad v1 value, without throwing', () => {
-    for (const raw of ['{not json', '{"darkMode":"yes"}', '{"darkMode":true,"x":1}']) {
-      localStorage.clear();
-      localStorage.setItem(OLD_STORAGE_KEY, raw);
-      expect(() => loadSettings()).not.toThrow();
-      expect(settings).toEqual(DEFAULTS);
-      expect(localStorage.getItem(OLD_STORAGE_KEY)).toBeNull();
     }
   });
 });
@@ -232,6 +206,18 @@ describe('Settings screen controls', () => {
     flushSync();
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     expect(settings.keepAwake).toBe(false);
+  });
+
+  it('picks how to reorder with radios, Drag by default', () => {
+    render();
+    const radios = [...document.querySelectorAll<HTMLInputElement>('input[name="reorder"]')];
+    expect(radios.map((r) => r.closest('label')?.textContent?.trim())).toEqual(['Drag', 'Arrows']);
+    expect(radios[0].checked).toBe(true);
+
+    radios[1].click();
+    flushSync();
+    expect(settings.reorder).toBe('arrows');
+    expect(stored().reorder).toBe('arrows');
   });
 
   it('disables Keep screen on where the device cannot do it', () => {
